@@ -89,6 +89,9 @@ struct AdvertPath {
 
 class MyMesh : public BaseChatMesh, public DataStoreHost {
 public:
+  enum class IncomingQueueKind : uint8_t { Direct, Channel };
+  using IncomingQueueCallback = void (*)(void* context, IncomingQueueKind kind, uint8_t text_type);
+
   class Listener {
     public:
       virtual void onMessageRecv(mesh::Packet *pkt, const ContactInfo &from, uint8_t txt_type, uint32_t sender_timestamp, const char* text) = 0;
@@ -113,6 +116,12 @@ public:
   void begin();
   void startInterface(BaseSerialInterface &serial);
   void setListener(Listener* listener) { _listener = listener; }
+  // Optional platform notification. Null by default on microcontroller builds.
+  // It fires only after an incoming message was retained by the offline queue.
+  void setIncomingQueueCallback(void* context, IncomingQueueCallback callback) {
+    _incoming_queue_context = context;
+    _incoming_queue_callback = callback;
+  }
 
   const char *getNodeName();
   NodePrefs *getNodePrefs();
@@ -216,12 +225,13 @@ public:
   bool hasPendingWork() const;
 
 private:
+  friend class MyMeshIncomingQueueTestAccess;
   void writeOKFrame();
   void writeErrFrame(uint8_t err_code);
   void writeDisabledFrame();
   void writeContactRespFrame(uint8_t code, const ContactInfo &contact);
   void updateContactFromFrame(ContactInfo &contact, uint32_t& last_mod, const uint8_t *frame, int len);
-  void addToOfflineQueue(const uint8_t frame[], int len);
+  bool addToOfflineQueue(const uint8_t frame[], int len);
   int getFromOfflineQueue(uint8_t frame[]);
   int getBlobByKey(const uint8_t key[], int key_len, uint8_t dest_buf[]) override { 
     return _store->getBlobByKey(key, key_len, dest_buf);
@@ -247,6 +257,8 @@ private:
   uint32_t pending_req;   // pending _BINARY_REQ
   BaseSerialInterface *_serial;
   Listener* _listener;
+  void* _incoming_queue_context = nullptr;
+  IncomingQueueCallback _incoming_queue_callback = nullptr;
 
   ContactsIterator _iter;
   uint32_t _iter_filter_since;

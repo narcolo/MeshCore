@@ -1,0 +1,428 @@
+#pragma once
+
+#include "CompanionTools.h"
+#include "ChannelHistoryStore.h"
+#include "ChannelMentions.h"
+#include "CompactStatusHeader.h"
+#include "DisplaySleepControl.h"
+#include "DirectMessageHistoryStore.h"
+#include "KeyboardLayoutStore.h"
+#include "LanguageStore.h"
+#include "ThemeStore.h"
+#include "RepeaterLoginStore.h"
+#include <lvgl.h>
+
+#include <deque>
+#include <chrono>
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace meshcore_linux {
+
+enum class UiScreen { Channels, ChannelManagement, Contacts, Tools, RepeaterDiscovery, ContactActions, ContactRoute, RepeaterLogin,
+                      RepeaterPassword, LoginTimeoutActions, ResetPathConfirm,
+                      RepeaterStatus, RepeaterNeighbours, Conversation, Service, KeyboardSettings,
+                      LanguageSettings, ThemeSettings };
+enum class UiKey { Up, Down, Left, Right, Enter, Send, Back, Backspace, Delete, Tab, PageUp, PageDown, Home, End, Actions, Service, Refresh };
+enum class ServiceAction { None, Start, Stop, Enable, Disable };
+enum class RepeaterDiscoveryState { Idle, Scanning, Results, NoReplies, CommandError };
+enum class ChannelManagementState { AddTypeChoice, NameEntry, PrivateKeyChoice,
+                                   SharedKeyEntry, GeneratedKey, RemoveConfirm, Notice };
+
+struct UiMessage {
+  std::string text;
+  std::string state;
+  std::string sender;
+  bool outgoing = false;
+  uint32_t timestamp = 0;
+  uint8_t path_len = 0xff;
+  uint32_t received_timestamp = 0;
+  uint64_t diagnostic_id = 0;
+};
+
+class CompanionUi {
+ public:
+  CompanionUi(CompanionTools& companion, std::vector<Channel> channels,
+              std::string state_directory = {},
+              std::vector<uint8_t> companion_public_key = {});
+  ~CompanionUi();
+  CompanionUi(const CompanionUi&) = delete;
+  CompanionUi& operator=(const CompanionUi&) = delete;
+
+  void key(UiKey key);
+  void text(uint32_t codepoint);
+  void pollCompanion(int timeout_ms = 1);
+  // Pull all messages already queued by Companion after startup or reconnect;
+  // this does not depend on a PUSH_CODE_MSG_WAITING event.
+  void syncQueuedMessages();
+  void setConnectionError(const std::string& error);
+  void setChannels(std::vector<Channel> channels);
+  void setChannelSlotCount(uint8_t count) { channel_slot_count_ = count; }
+  void setContacts(std::vector<Contact> contacts);
+  bool setCompanionPublicKey(const std::vector<uint8_t>& public_key);
+  void setLocalNodeName(std::string node_name);
+  void setStatus(const std::string& status);
+  void updateStatusHeader(bool companion_ready);
+  void setStatusHeaderForTest(const CompactStatusSnapshot& snapshot);
+  void expireRepeaterDiscoveryForTest();
+  bool statusHeaderReadyForTest() const {
+    return status_header_ && status_header_->companionReady();
+  }
+  bool serviceSelectionVisibleForTest() const {
+    if (screen_ != UiScreen::Service || !content_) return false;
+    const int row_y = 1 + static_cast<int>(service_selection_) * 26 -
+        static_cast<int>(lv_obj_get_scroll_y(content_));
+    return row_y >= 0 && row_y + 25 <= lv_obj_get_height(content_);
+  }
+  size_t toolsSelectionForTest() const { return tools_selection_; }
+  const std::string& toolsResultForTest() const { return tools_result_key_; }
+  void setIncomingMessageActivityCallback(std::function<void(const char*)> callback) {
+    incoming_message_activity_ = std::move(callback);
+  }
+  bool composerFocused() const { return composer_focused_; }
+  const std::string& loginStatus() const { return login_status_; }
+  bool textEntryFocused() const { return (screen_ == UiScreen::Conversation && composer_focused_) ||
+      (screen_ == UiScreen::RepeaterPassword && !login_custom_remember_focus_) ||
+      (screen_ == UiScreen::ChannelManagement &&
+       (channel_management_state_ == ChannelManagementState::NameEntry ||
+        channel_management_state_ == ChannelManagementState::SharedKeyEntry)); }
+  KeyboardLayout keyboardLayout() const { return keyboard_layout_; }
+  UiLanguage language() const { return language_; }
+  size_t languageSelection() const { return language_selection_; }
+  UiTheme theme() const { return theme_; }
+  size_t themeSelection() const { return theme_selection_; }
+  size_t serviceSelectionForTest() const { return service_selection_; }
+  const std::string& languageStatus() const { return language_status_; }
+  size_t keyboardLayoutSelection() const { return keyboard_layout_selection_; }
+  const std::string& keyboardLayoutStatus() const { return keyboard_layout_status_; }
+  UiScreen screen() const { return screen_; }
+  uint64_t renderGeneration() const { return render_generation_; }
+  size_t selectedChannel() const { return selected_channel_; }
+  size_t channelOffset() const { return channel_offset_; }
+  size_t selectedContact() const { return selected_contact_; }
+  size_t contactOffset() const { return contact_offset_; }
+  const std::vector<Contact>& contacts() const { return contacts_; }
+  size_t messageOffset() const { return message_offset_; }
+  size_t selectedMessage() const { return selected_message_; }
+  bool messageDetailOpen() const { return message_detail_open_; }
+  bool detailHintVisible() const { return detail_hint_visible_; }
+  int32_t detailScrollPosition() const;
+  int composerHeight() const { return composer_height_; }
+  int32_t editorScrollPosition() const { return textarea_ ? lv_obj_get_scroll_y(textarea_) : 0; }
+  uint32_t editorCursorPosition() const {
+    return textarea_ ? lv_textarea_get_cursor_pos(textarea_) : 0;
+  }
+  size_t messagePayloadByteCount() const;
+  size_t messagePayloadByteLimit() const;
+  size_t messageDraftByteLimit() const;
+  size_t messagePayloadBytesRemaining() const;
+  size_t messagePayloadBytesOver() const;
+  bool messageMentionsLocalName(size_t index) const;
+  size_t unreadCount(uint8_t channel_index) const {
+    const auto found = unread_.find(channel_index);
+    return found == unread_.end() ? 0 : found->second;
+  }
+  const std::string& draft() const { return draft_; }
+  const std::string& status() const { return status_; }
+  const std::vector<UiMessage>& messages() const;
+  void showComposerForTest();
+  void setServiceState(const std::string& state, bool running, bool autostart,
+                       bool operation_busy, bool controls_busy = false);
+  ServiceAction takeServiceAction();
+  size_t contactActionSelection() const { return contact_action_selection_; }
+  size_t contactActionOffset() const { return contact_action_offset_; }
+  size_t loginOptionSelection() const { return login_option_selection_; }
+  size_t routeOffset() const { return route_offset_; }
+  const SavedAdvertPath& savedAdvertPath() const { return saved_advert_path_; }
+  AdvertPathLookup routeLookup() const { return route_lookup_; }
+  const std::string& routeMessage() const { return route_message_; }
+  const RepeaterStatus& repeaterStatus() const { return repeater_status_data_; }
+  bool repeaterStatusHasData() const { return repeater_status_has_data_; }
+  bool repeaterStatusStale() const { return repeater_status_stale_; }
+  int32_t repeaterStatusScrollY() const { return repeater_status_scroll_y_; }
+  const std::string& repeaterStatusMessage() const { return repeater_status_message_; }
+  const std::vector<RepeaterNeighbour>& repeaterNeighbours() const { return repeater_neighbours_; }
+  uint16_t repeaterNeighbourTotal() const { return repeater_neighbour_total_; }
+  bool repeaterNeighboursStale() const { return repeater_neighbours_stale_; }
+  const std::string& repeaterNeighboursMessage() const { return repeater_neighbours_message_; }
+  int32_t repeaterNeighboursScrollY() const { return repeater_neighbours_scroll_y_; }
+  std::string repeaterNeighbourLabel(size_t index) const;
+  void setDisplaySleepTimeout(uint32_t seconds);
+  uint32_t displaySleepTimeout() const { return display_sleep_timeout_seconds_; }
+  bool takeDisplaySleepTimeoutChanged();
+  RepeaterDiscoveryState repeaterDiscoveryState() const { return repeater_discovery_state_; }
+  size_t repeaterDiscoveryCount() const { return repeater_discovery_results_.size(); }
+  size_t repeaterDiscoverySelection() const { return repeater_discovery_selection_; }
+  size_t repeaterDiscoveryOffset() const { return repeater_discovery_offset_; }
+  const std::string& repeaterDiscoveryMessage() const { return repeater_discovery_message_; }
+  std::string repeaterDiscoveryLabel(size_t index) const;
+  ChannelManagementState channelManagementState() const { return channel_management_state_; }
+  size_t channelManagementSelection() const { return channel_management_selection_; }
+  const std::string& channelNameEntry() const { return channel_name_entry_; }
+  const std::vector<Channel>& channelsForTest() const { return channels_; }
+  uint8_t channelSlotCount() const { return channel_slot_count_; }
+
+ private:
+  std::string tr(std::string_view key) const { return uiText(language_, key); }
+  std::string trKnown(const std::string& text) const { return uiTranslateKnownEnglish(language_, text); }
+  void render();
+  void renderChannels();
+  void renderChannelManagement();
+  void renderContacts();
+  void renderContactActions();
+  void renderContactRoute();
+  void renderRepeaterLogin();
+  void renderRepeaterPassword();
+  void renderLoginTimeoutActions();
+  void renderResetPathConfirm();
+  void renderRepeaterStatus();
+  void renderRepeaterNeighbours();
+  void renderConversation();
+  void renderService();
+  void renderKeyboardSettings();
+  void renderLanguageSettings();
+  void renderThemeSettings();
+  void renderTools();
+  void renderRepeaterDiscovery();
+  void startRepeaterDiscovery();
+  void handleRepeaterDiscoveryEvent(const Event& event);
+  void openSelectedChannel();
+  void beginAddChannel();
+  void beginRemoveChannel();
+  void savePendingChannel(bool generated_key);
+  void completeChannelRemoval();
+  int findFreeChannelSlot() const;
+  bool refreshChannelsFromCompanion(std::string& error);
+  void handleChannelManagementKey(UiKey key);
+  void openSelectedContact();
+  void openSelectedContactActions();
+  void querySavedAdvertPath();
+  std::vector<std::string> contactActionLabels() const;
+  void activateContactAction();
+  void loadRepeaterLogin();
+  void openLoginOptions(bool changing);
+  void startRepeaterLogin(const std::string& password, RepeaterPasswordChoice choice,
+                          bool remember, bool from_saved);
+  void handleLoginEvent(const Event& event);
+  void resetRepeaterPath(bool retry_after_reset);
+  void requestRepeaterStatus();
+  void handleRepeaterStatusEvent(const Event& event);
+  void requestRepeaterNeighbours(uint16_t offset = 0);
+  void handleRepeaterNeighboursEvent(const Event& event);
+  void saveLoginAfterSuccess();
+  void sendDraft();
+  void drainIncomingQueue();
+  void appendIncoming(const IncomingMessage& message);
+  void sortContactsByActivity(const std::string& preserve_public_key = {},
+                              bool capture_current_selection = true);
+  uint32_t contactActivityTimestamp(const Contact& contact) const;
+  bool noteAdvertActivity(const std::vector<uint8_t>& public_key, uint32_t local_timestamp);
+  void saveDraftFromWidget();
+  void loadPersistentChannels(bool preserve_session = false);
+  void persistChannel(uint8_t channel_index);
+  void persistDirect(const std::string& public_key);
+  void refreshDirectDeliveryStates();
+  void setFocus(bool composer);
+  size_t visibleMessageRows() const;
+  void updateCompositionCursor();
+  void updateMessageByteIndicator();
+  std::string currentDraftKey() const;
+  void moveMessageSelection(int direction);
+  void scrollMessageDetail(int direction, bool page = false);
+
+  CompanionTools& companion_;
+  KeyboardLayoutStore keyboard_layout_store_;
+  LanguageStore language_store_;
+  ThemeStore theme_store_;
+  ChannelHistoryStore history_store_;
+  DirectMessageHistoryStore direct_history_store_;
+  RepeaterLoginStore repeater_login_store_;
+  std::vector<Channel> channels_;
+  uint8_t channel_slot_count_ = 8;
+  std::vector<Contact> contacts_;
+  std::vector<RepeaterDiscoveryReply> repeater_discovery_results_;
+  std::map<uint8_t, std::vector<UiMessage>> history_;
+  std::map<uint8_t, size_t> unread_;
+  std::map<std::string, std::vector<UiMessage>> direct_history_;
+  std::map<std::string, size_t> direct_unread_;
+  std::map<std::string, std::string> session_drafts_;
+  std::map<uint8_t, std::string> channel_config_keys_;
+  std::map<uint8_t, std::string> loaded_history_keys_;
+  lv_display_t* display_ = nullptr;
+  lv_obj_t* root_ = nullptr;
+  lv_obj_t* content_ = nullptr;
+  lv_obj_t* footer_ = nullptr;
+  std::unique_ptr<CompactStatusHeader> status_header_;
+  lv_obj_t* textarea_ = nullptr;
+  lv_obj_t* focus_target_ = nullptr;
+  lv_obj_t* detail_scroll_ = nullptr;
+  lv_obj_t* detail_hint_ = nullptr;
+  lv_obj_t* composition_cursor_ = nullptr;
+  lv_obj_t* message_bytes_label_ = nullptr;
+  lv_obj_t* editor_hint_label_ = nullptr;
+  UiScreen screen_ = UiScreen::Channels;
+  UiScreen return_screen_ = UiScreen::Channels;
+  size_t selected_channel_ = 0;
+  size_t channel_offset_ = 0;
+  ChannelManagementState channel_management_state_ = ChannelManagementState::AddTypeChoice;
+  size_t channel_management_selection_ = 0;
+  uint8_t channel_remove_index_ = 0;
+  std::string channel_name_entry_;
+  std::string channel_pending_name_;
+  std::vector<uint8_t> channel_pending_secret_;
+  std::string channel_generated_secret_hex_;
+  std::string channel_notice_key_;
+  std::string channel_notice_detail_;
+  std::string channel_secret_entry_;
+  bool channel_add_is_hashtag_ = true;
+  bool channel_notice_error_ = false;
+  size_t selected_contact_ = 0;
+  size_t contact_offset_ = 0;
+  size_t contact_action_selection_ = 0;
+  size_t contact_action_offset_ = 0;
+  size_t tools_selection_ = 0;
+  std::string tools_result_key_;
+  bool tools_result_error_ = false;
+  size_t repeater_discovery_selection_ = 0;
+  size_t repeater_discovery_offset_ = 0;
+  uint32_t repeater_discovery_tag_ = 0;
+  RepeaterDiscoveryState repeater_discovery_state_ = RepeaterDiscoveryState::Idle;
+  std::string repeater_discovery_message_;
+  std::chrono::steady_clock::time_point repeater_discovery_deadline_{};
+  size_t route_offset_ = 0;
+  size_t route_selected_hop_ = 0;
+  AdvertPathLookup route_lookup_ = AdvertPathLookup::NotFound;
+  SavedAdvertPath saved_advert_path_;
+  std::string route_contact_key_;
+  std::string route_contact_name_;
+  std::string route_message_;
+  size_t login_option_selection_ = 0;
+  std::string login_custom_password_;
+  enum class RepeaterLoginState { Options, Waiting, Success, UnexpectedResponse, Timeout, CommandError,
+                                  ResetConfirm, ResetDone };
+  enum class RepeaterStatusState { Idle, Waiting, Ready, Timeout, CommandError, InvalidResponse };
+  RepeaterStatusState repeater_status_state_ = RepeaterStatusState::Idle;
+  RepeaterStatus repeater_status_data_;
+  std::string repeater_status_message_;
+  std::string repeater_status_contact_key_;
+  std::vector<uint8_t> pending_status_public_key_;
+  std::chrono::steady_clock::time_point repeater_status_deadline_{};
+  uint64_t repeater_status_min_event_sequence_ = 0;
+  uint32_t repeater_status_timeout_ms_ = 0;
+  int32_t repeater_status_scroll_y_ = 0;
+  bool repeater_status_has_data_ = false;
+  bool repeater_status_stale_ = false;
+  enum class RepeaterNeighboursState { Idle, Waiting, Ready, Empty, Timeout, CommandError, InvalidResponse };
+  RepeaterNeighboursState repeater_neighbours_state_ = RepeaterNeighboursState::Idle;
+  std::vector<RepeaterNeighbour> repeater_neighbours_;
+  uint16_t repeater_neighbour_total_ = 0;
+  std::string repeater_neighbours_message_;
+  std::string repeater_neighbours_contact_key_;
+  uint16_t repeater_neighbours_pending_offset_ = 0;
+  uint32_t repeater_neighbours_pending_tag_ = 0;
+  uint32_t repeater_neighbours_timeout_ms_ = 0;
+  uint64_t repeater_neighbours_min_event_sequence_ = 0;
+  std::chrono::steady_clock::time_point repeater_neighbours_deadline_{};
+  int32_t repeater_neighbours_scroll_y_ = 0;
+  bool repeater_neighbours_has_data_ = false;
+  bool repeater_neighbours_stale_ = false;
+  bool repeater_neighbours_has_more_ = false;
+  RepeaterLoginState repeater_login_state_ = RepeaterLoginState::Options;
+  RepeaterPasswordChoice login_choice_ = RepeaterPasswordChoice::Empty;
+  SavedRepeaterLogin saved_repeater_login_;
+  std::string login_password_;
+  std::string login_status_;
+  std::string login_role_;
+  std::chrono::steady_clock::time_point login_deadline_{};
+  bool saved_repeater_login_found_ = false;
+  bool login_custom_remember_ = false;
+  bool login_custom_remember_focus_ = false;
+  bool login_changing_ = false;
+  bool login_from_saved_ = false;
+  bool login_outstanding_ = false;
+  uint64_t login_min_event_sequence_ = 0;
+  std::vector<uint8_t> ambiguous_login_public_key_;
+  size_t timeout_retry_selection_ = 0;
+  LoginRequestResult last_login_request_;
+  std::vector<uint8_t> pending_login_public_key_;
+  size_t message_offset_ = 0;
+  size_t reading_message_offset_before_composer_ = 0;
+  size_t message_selection_before_composer_ = 0;
+  bool has_reading_offset_snapshot_ = false;
+  size_t selected_message_ = 0;
+  size_t service_selection_ = 0;
+  size_t keyboard_layout_selection_ = 0;
+  KeyboardLayout keyboard_layout_ = KeyboardLayout::US;
+  std::string keyboard_layout_status_;
+  size_t language_selection_ = 0;
+  UiLanguage language_ = kEnglishLanguage;
+  std::string language_status_;
+  size_t theme_selection_ = 0;
+  UiTheme theme_ = UiTheme::Default;
+  std::string theme_status_;
+  bool composer_focused_ = false;
+  bool message_detail_open_ = false;
+  bool editor_return_to_detail_ = false;
+  bool direct_conversation_ = false;
+  bool detail_hint_visible_ = false;
+  bool queue_drain_active_ = false;
+  bool service_overlay_ = false;
+  bool render_pending_ = false;
+  bool service_controls_busy_ = false;
+  uint64_t render_generation_ = 0;
+  int32_t detail_scroll_position_ = 0;
+  int composer_y_ = 117;
+  int composer_height_ = 26;
+  std::chrono::steady_clock::time_point detail_hint_deadline_{};
+  std::string draft_;
+  // Channel reply drafts are scoped by their exact sender name. The empty
+  // value selects the ordinary channel draft; DMs continue to use the peer key.
+  std::string active_reply_sender_;
+  std::string direct_contact_key_;
+  std::vector<uint8_t> companion_public_key_;
+  std::string local_node_name_;
+  std::string status_ = "TCP companion";
+  bool companion_ready_ = false;
+  std::function<void(const char*)> incoming_message_activity_;
+  uint32_t display_sleep_timeout_seconds_ = DisplaySleepControl::kDefaultTimeoutSeconds;
+  bool display_sleep_timeout_changed_ = false;
+  std::string service_state_text_ = "Checking service";
+  bool service_running_ = false;
+  bool service_autostart_ = false;
+  bool service_busy_ = false;
+  ServiceAction service_action_ = ServiceAction::None;
+};
+
+// Converts real Linux evdev records to the Cardputer's navigation/text model.
+// On Cardputer Zero, F/X/Z/C are directional in reading screens and ordinary
+// text while composing. Linux arrow keycodes (including kernel-translated Fn
+// chords) are accepted as navigation keys.
+class EvdevKeyboard {
+ public:
+  bool openDevice(const std::string& path, std::string& error);
+  void close();
+  void poll(CompanionUi& ui, DisplaySleepControl* display_sleep = nullptr);
+  bool dispatchKeyEvent(int code, int value, bool shift, bool compose, CompanionUi& ui,
+                       bool fn = false, DisplaySleepControl* display_sleep = nullptr);
+  static bool keyEvent(int code, int value, bool shift, bool compose, CompanionUi& ui,
+                       bool fn = false, bool alt = false,
+                       KeyboardLayout layout = KeyboardLayout::US);
+ private:
+  int fd_ = -1;
+  bool shift_ = false;
+  bool caps_lock_ = false;
+  bool enter_down_ = false;
+  bool wake_gesture_suppressing_ = false;
+  bool left_alt_ = false;
+  std::vector<int> held_keys_;
+};
+
+// Headless simulator display used by automated interaction tests and screenshots.
+bool createSimulatorDisplay();
+bool saveSimulatorScreenshot(const std::string& path);
+void destroySimulatorDisplay();
+
+} // namespace meshcore_linux

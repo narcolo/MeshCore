@@ -1,0 +1,9 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=MeshCore
+Comment=MeshCore Companion for Cardputer Zero
+Exec=/usr/local/bin/meshcore-linux-lvgl-app --fbdev /dev/fb0 --input /dev/input/cardputer-zero-internal --host 127.0.0.1 --port 5000
+Icon=share/images/meshcore-native-linux.png
+Terminal=false
+Categories=Utility;Network;

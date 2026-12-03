@@ -1,0 +1,4 @@
+# Preserve upstream vendor source verbatim; whitespace-only vendor differences
+# are outside the Cardputer integration review.
+third_party/** whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab
+platform/linux/thirdparty/** whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab

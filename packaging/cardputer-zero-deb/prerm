@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+[[ "${1:-}" == remove || "${1:-}" == deconfigure ]] || exit 0
+PKG_ROOT="${MESHCORE_PACKAGE_ROOT:-}"
+STATE_ROOT="${PKG_ROOT}/var/lib/meshcore-companion"
+[[ -s "$STATE_ROOT/installed-user" ]] || exit 0
+USER_NAME="$(cat "$STATE_ROOT/installed-user")"
+[[ "$USER_NAME" != root ]] || exit 1
+ENTRY="$(getent passwd "$USER_NAME")" || exit 0
+USER_UID="$(cut -d: -f3 <<<"$ENTRY")"
+USER_HOME="$(cut -d: -f6 <<<"$ENTRY")"
+USER_RUNTIME="/run/user/$USER_UID"
+runuser -u "$USER_NAME" -- env HOME="$USER_HOME" USER="$USER_NAME" LOGNAME="$USER_NAME" \
+  XDG_RUNTIME_DIR="$USER_RUNTIME" DBUS_SESSION_BUS_ADDRESS="unix:path=$USER_RUNTIME/bus" \
+  /usr/bin/systemctl --user disable --now meshcore-companion.service || true
+runuser -u "$USER_NAME" -- rm -f "$USER_HOME/.config/systemd/user/meshcore-companion.service"
+runuser -u "$USER_NAME" -- /usr/bin/systemctl --user daemon-reload || true
+echo "MeshCore service removed; Companion data and GUI history were retained."

@@ -1,6 +1,24 @@
 #include <Arduino.h>   // needed for PlatformIO
 #include <Mesh.h>
 #include "MyMesh.h"
+#ifdef MESHCORE_LINUX_MESSAGE_CHIME
+#include "LinuxIncomingMessageChime.h"
+namespace {
+meshcore_linux::audio::LinuxIncomingMessageChime incoming_message_chime;
+}
+#endif
+#if defined(SIM_PLATFORM) && defined(MESHCORE_LINUX_TCP)
+  #include "../../platform/linux/transport/LinuxTcpSerialInterface.h"
+  #include <cerrno>
+  #include <cstdio>
+  #include <cstdlib>
+#if MESHCORE_REAL_RADIO
+  #include <unistd.h>
+  bool linux_runtime_should_run();
+  void radio_shutdown();
+#endif
+  LinuxTcpSerialInterface tcp_interface;
+#endif
 
 // Believe it or not, this std C function is busted on some platforms!
 static uint32_t _atoi(const char* sp) {
@@ -30,6 +48,10 @@ MultiSerialInterface interface_manager;
     // include rp2040 (Pico W / CYW43) bluetooth interface
     #include <helpers/rp2040/SerialBLEInterface.h>
     SerialBLEInterface bluetooth_interface;
+  #elif defined(SIM_PLATFORM)
+    // The Linux implementation uses BlueZ and the Companion NUS profile.
+    #include "../../platform/linux/transport/LinuxBleSerialInterface.h"
+    LinuxBleSerialInterface bluetooth_interface;
   #else
     #error "SerialBLEInterface is not defined for this platform"
   #endif
@@ -104,6 +126,11 @@ MultiSerialInterface interface_manager;
 #elif defined(ESP32)
   #include <SPIFFS.h>
   DataStore store(SPIFFS, rtc_clock);
+#elif defined(SIM_PLATFORM)
+  // Native Linux stores Companion state in the working directory.
+  #include <SimFS.h>
+  SimFS sim_fs("./sim_data");
+  DataStore store(sim_fs, rtc_clock);
 #endif
 
 /* GLOBAL OBJECTS */
@@ -119,7 +146,13 @@ MyMesh the_mesh(radio_driver, fast_rng, rtc_clock, tables, store);
 /* END GLOBAL OBJECTS */
 
 void halt() {
+#if MESHCORE_REAL_RADIO
+  while (linux_runtime_should_run()) usleep(1000);
+  radio_shutdown();
+  std::exit(0);
+#else
   while (1) ;
+#endif
 }
 
 /* WIFI RECONNECT TRACKERS */
@@ -181,6 +214,16 @@ void setup() {
   SPIFFS.begin(true);
   store.begin();
   the_mesh.begin();
+#elif defined(SIM_PLATFORM)
+  store.begin();
+  the_mesh.begin();
+#ifdef MESHCORE_LINUX_MESSAGE_CHIME
+  // The native Linux Companion uses SIM_PLATFORM. Register after begin() so
+  // every subsequently retained message can trigger the Linux audio worker.
+  incoming_message_chime.start();
+  the_mesh.setIncomingQueueCallback(&incoming_message_chime,
+      &meshcore_linux::audio::LinuxIncomingMessageChime::queueCallback);
+#endif
 #else
   #error "need to define filesystem"
 #endif
@@ -208,6 +251,27 @@ void setup() {
 #if defined(BLE_PIN_CODE)
   bluetooth_interface.begin(BLE_NAME_PREFIX, the_mesh.getNodePrefs()->node_name, the_mesh.getBLEPin());
   interface_manager.addInterface(InterfaceType::Bluetooth, &bluetooth_interface);
+#endif
+
+#if defined(SIM_PLATFORM) && defined(MESHCORE_LINUX_TCP)
+  const char* tcp_bind = getenv("MESHCORE_TCP_BIND");
+  const char* tcp_port_text = getenv("MESHCORE_TCP_PORT");
+  unsigned long tcp_port = 5000;
+  if (tcp_port_text && *tcp_port_text) {
+    char* end = nullptr;
+    errno = 0;
+    tcp_port = strtoul(tcp_port_text, &end, 10);
+    if (errno || *end || tcp_port == 0 || tcp_port > 65535) {
+      fprintf(stderr, "Invalid MESHCORE_TCP_PORT (expected 1..65535); TCP disabled.\n");
+      tcp_port = 0;
+    }
+  }
+  if (tcp_port && tcp_interface.begin(tcp_bind ? tcp_bind : "127.0.0.1", static_cast<uint16_t>(tcp_port))) {
+    interface_manager.addInterface(InterfaceType::WiFi, &tcp_interface);
+    fprintf(stderr, "Companion TCP configured at %s:%lu\n", tcp_bind ? tcp_bind : "127.0.0.1", tcp_port);
+  } else if (tcp_port) {
+    fprintf(stderr, "Invalid MESHCORE_TCP_BIND; TCP disabled.\n");
+  }
 #endif
 
 // add wifi interface
@@ -275,6 +339,14 @@ void setup() {
 #endif
 
   the_mesh.startInterface(interface_manager);
+#if defined(SIM_PLATFORM) && defined(MESHCORE_LINUX_TCP)
+  if (tcp_interface.isEnabled()) {
+    fprintf(stderr, "Companion TCP listening on %s:%u\n", tcp_bind ? tcp_bind : "127.0.0.1",
+            tcp_interface.boundPort());
+  } else if (tcp_port) {
+    fprintf(stderr, "Companion TCP listener failed to start.\n");
+  }
+#endif
   sensors.begin();
 
 #if ENV_INCLUDE_GPS == 1
@@ -289,7 +361,13 @@ void setup() {
   board.onBootComplete();
 }
 
+
 void loop() {
+#if MESHCORE_REAL_RADIO
+  // Poll the SX1262 DIO1 line and dispatch pending RadioLib IRQ callbacks
+  // before the protocol loop handles received packets.
+  radio_pump_interrupt();
+#endif
   the_mesh.loop();
   interface_manager.loop();
   sensors.loop();

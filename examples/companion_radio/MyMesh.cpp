@@ -221,7 +221,7 @@ bool MyMesh::Frame::isChannelMsg() const {
          buf[0] == RESP_CODE_CHANNEL_DATA_RECV;
 }
 
-void MyMesh::addToOfflineQueue(const uint8_t frame[], int len) {
+bool MyMesh::addToOfflineQueue(const uint8_t frame[], int len) {
   if (offline_queue_len >= OFFLINE_QUEUE_SIZE) {
     MESH_DEBUG_PRINTLN("WARN: offline_queue is full!");
     int pos = 0;
@@ -233,15 +233,17 @@ void MyMesh::addToOfflineQueue(const uint8_t frame[], int len) {
         MESH_DEBUG_PRINTLN("INFO: removed oldest channel message from queue.");
         offline_queue[offline_queue_len - 1].len = len;
         memcpy(offline_queue[offline_queue_len - 1].buf, frame, len);
-        return;
+        return true;
       }
       pos++;
     }
     MESH_DEBUG_PRINTLN("INFO: no channel messages to remove from queue.");
+    return false;
   } else {
     offline_queue[offline_queue_len].len = len;
     memcpy(offline_queue[offline_queue_len].buf, frame, len);
     offline_queue_len++;
+    return true;
   }
 }
 
@@ -464,7 +466,11 @@ void MyMesh::queueMessage(const ContactInfo &from, uint8_t txt_type, mesh::Packe
   }
   memcpy(&out_frame[i], text, tlen);
   i += tlen;
-  addToOfflineQueue(out_frame, i);
+  const bool queued = addToOfflineQueue(out_frame, i);
+  if (queued && _incoming_queue_callback &&
+      (txt_type == TXT_TYPE_PLAIN || txt_type == TXT_TYPE_SIGNED_PLAIN)) {
+    _incoming_queue_callback(_incoming_queue_context, IncomingQueueKind::Direct, txt_type);
+  }
 
   if (_serial->isConnected()) {
     uint8_t frame[1];
@@ -580,7 +586,10 @@ void MyMesh::onChannelMessageRecv(const mesh::GroupChannel &channel, mesh::Packe
   }
   memcpy(&out_frame[i], text, tlen);
   i += tlen;
-  addToOfflineQueue(out_frame, i);
+  const bool queued = addToOfflineQueue(out_frame, i);
+  if (queued && _incoming_queue_callback) {
+    _incoming_queue_callback(_incoming_queue_context, IncomingQueueKind::Channel, TXT_TYPE_PLAIN);
+  }
 
   if (_serial->isConnected()) {
     uint8_t frame[1];

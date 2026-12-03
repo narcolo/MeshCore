@@ -1,128 +1,278 @@
-## About MeshCore
+# MeshCore for M5Stack Cardputer Zero
 
-MeshCore is a lightweight, portable C++ library that enables multi-hop packet routing for embedded projects using LoRa and other packet radios. It is designed for developers who want to create resilient, decentralized communication networks that work without the internet.
+MeshCore for Cardputer Zero runs on Debian Linux/ARM64 with the M5Stack CAP
+LoRa-1262. It brings the MeshCore Companion radio service and a keyboard-first
+LVGL app to the Cardputer Zero's 320×170 display.
 
-## 🔍 What is MeshCore?
+This is a native Linux adaptation of the official Companion, not a separate
+mesh implementation. The Companion owns one `MyMesh` instance, identity,
+contacts, channels and SX1262 radio. The LVGL app connects to that running
+Companion over the official Companion TCP protocol. It does not initialize a
+second radio or Companion instance.
 
-MeshCore now supports a range of LoRa devices, allowing for easy flashing without the need to compile firmware manually. Users can flash a pre-built binary using tools like Adafruit ESPTool and interact with the network through a serial console.
-MeshCore provides the ability to create wireless mesh networks, similar to Meshtastic and Reticulum but with a focus on lightweight multi-hop packet routing for embedded projects. Unlike Meshtastic, which is tailored for casual LoRa communication, or Reticulum, which offers advanced networking, MeshCore balances simplicity with scalability, making it ideal for custom embedded solutions, where devices (nodes) can communicate over long distances by relaying messages through intermediate nodes. This is especially useful in off-grid, emergency, or tactical situations where traditional communication infrastructure is unavailable.
+## Screenshots
 
-## ⚡ Key Features
+The images below are 320×170 LVGL simulator captures. Their channels, contacts
+and message text are fictional fixtures; they contain no device identity,
+callsign, private key, IP address or real conversation.
 
-* Multi-Hop Packet Routing
-  * Devices can forward messages across multiple nodes, extending range beyond a single radio's reach.
-  * Supports up to a configurable number of hops to balance network efficiency and prevent excessive traffic.
-  * Nodes use fixed roles where "Companion" nodes are not repeating messages at all to prevent adverse routing paths from being used.
-* Supports LoRa Radios – Works with Heltec, RAK Wireless, and other LoRa-based hardware.
-* Decentralized & Resilient – No central server or internet required; the network is self-healing.
-* Low Power Consumption – Ideal for battery-powered or solar-powered devices.
-* Simple to Deploy – Pre-built example applications make it easy to get started.
+| Channels | Conversation | Setup |
+|---|---|---|
+| ![Channels screen](docs/screenshots/release/channels-320x170.png) | ![Conversation screen](docs/screenshots/release/conversation-320x170.png) | ![Setup screen](docs/screenshots/release/setup-320x170.png) |
 
-## 🎯 What Can You Use MeshCore For?
+## Release
 
-* Off-Grid Communication: Stay connected even in remote areas.
-* Emergency Response & Disaster Recovery: Set up instant networks where infrastructure is down.
-* Outdoor Activities: Hiking, camping, and adventure racing communication.
-* Tactical & Security Applications: Military, law enforcement, and private security use cases.
-* IoT & Sensor Networks: Collect data from remote sensors and relay it back to a central location.
+This first release is **`v1.18.0-cardputer-zero.1`**. Its source is based on
+official MeshCore Companion **v1.18.0**, upstream tag
+[`companion-v1.18.0`](https://github.com/meshcore-dev/MeshCore/tree/companion-v1.18.0),
+commit [`81dbae592ffad40b4212bc0b37e82b38da08f4bc`](https://github.com/meshcore-dev/MeshCore/commit/81dbae592ffad40b4212bc0b37e82b38da08f4bc).
+The release line consists of this upstream base plus one Cardputer Zero
+integration commit; it does not carry the private development history.
 
-## 🚀 How to Get Started
+### Included features
 
-- Watch the [MeshCore QuickStart Playlist](https://www.youtube.com/watch?v=iaFltojJrAc&list=PLshzThxhw4O4WU_iZo3NmNZOv6KMrUuF9) by The Comms Channel
-- Watch the [MeshCore Technical Presentation](https://www.youtube.com/watch?v=OwmkVkZQTf4) by Liam Cottle.
-- Read through our [Frequently Asked Questions](./docs/faq.md) and [Documentation](https://docs.meshcore.io).
-- Flash the MeshCore firmware on a supported device.
-- Connect with a supported client.
+- One Linux Companion process with the SX1262 radio and the official MeshCore
+  Companion protocol over BlueZ BLE and TCP. BLE is available to the official
+  mobile app; the GUI uses TCP on `127.0.0.1:5000` by default.
+- AppLaunch GUI for channels and contacts, channel creation/removal, channel
+  and direct conversations, message replies, delivery acknowledgements,
+  persistent local history, drafts during an app session, and unread counts.
+- Keyboard-first navigation and multiline editing, English and Polish
+  interface dictionaries, English/Polish keyboard layouts, Polish and
+  Cyrillic glyphs, and emoji rendering for supported glyphs/sequences.
+- Repeater contact tools: login, status, neighbours, and last received Advert
+  path; Tools also provides repeater discovery and Flood/Zero-hop self-Adverts.
+- Default, Dusk and Paper themes; clock, battery/charging and Companion
+  indicators; configurable display timeout; and an incoming-message chime
+  played by Companion even when the GUI is closed.
 
-For developers:
+Channel send acceptance means that the local Companion accepted the command;
+it does not prove radio delivery. A direct message is marked Delivered only
+when its matching protocol acknowledgement is received.
 
-- Install [PlatformIO](https://docs.platformio.org) in [Visual Studio Code](https://code.visualstudio.com).
-- Clone and open the MeshCore repository in Visual Studio Code.
-- See the example applications you can modify and run:
-  - [Companion Radio](./examples/companion_radio) - For use with an external chat app, over BLE, USB or Wi-Fi.
-  - [KISS Modem](./examples/kiss_modem) - Serial KISS protocol bridge for host applications. ([protocol docs](./docs/kiss_modem_protocol.md))
-  - [Simple Repeater](./examples/simple_repeater) - Extends network coverage by relaying messages.
-  - [Simple Room Server](./examples/simple_room_server) - A simple BBS server for shared Posts.
-  - [Simple Secure Chat](./examples/simple_secure_chat) - Secure terminal based text communication between devices.
-  - [Simple Sensor](./examples/simple_sensor) - Remote sensor node with telemetry and alerting.
+## Install from GitHub Releases
 
-The Simple Secure Chat example can be interacted with through the Serial Monitor in Visual Studio Code, or with a Serial USB Terminal on Android.
+Download the **Full ARM64** package from the
+[MeshCore for Cardputer Zero v1.18.0-cardputer-zero.1 release](https://github.com/OWNER/meshcore-cardputer-zero/releases/tag/v1.18.0-cardputer-zero.1):
 
-## ⚡️ MeshCore Flasher
+`meshcore-companion_1.18.0.cardputer.zero.1_arm64.deb`
 
-We have prebuilt firmware ready to flash on supported devices.
+Save it in `~/Downloads`. On Cardputer Zero, run this command in Terminal:
 
-- Launch https://meshcore.io/flasher
-- Select a supported device
-- Flash one of the firmware types:
-  - Companion, Repeater or Room Server
-- Once flashing is complete, you can connect with one of the MeshCore clients below.
-
-## 📱 MeshCore Clients
-
-**Companion Firmware**
-
-The companion firmware can be connected to via BLE, USB or Wi-Fi depending on the firmware type you flashed.
-
-- Web: https://app.meshcore.nz
-- Android: https://play.google.com/store/apps/details?id=com.liamcottle.meshcore.android
-- iOS: https://apps.apple.com/us/app/meshcore/id6742354151?platform=iphone
-- NodeJS: https://github.com/liamcottle/meshcore.js
-- Python: https://github.com/fdlamotte/meshcore-cli
-
-**Repeater and Room Server Firmware**
-
-The repeater and room server firmware can be set up via USB in the web config tool.
-
-- https://config.meshcore.io
-
-They can also be managed via LoRa in the mobile app by using the Remote Management feature.
-
-## 🛠 Hardware Compatibility
-
-MeshCore is designed for devices listed in the [MeshCore Flasher](https://meshcore.io/flasher)
-
-## 📜 License
-
-MeshCore is open-source software released under the MIT License. You are free to use, modify, and distribute it for personal and commercial projects.
-
-## Contributing
-
-Please submit PR's using 'dev' as the base branch!
-For minor changes just submit your PR and we'll try to review it, but for anything more 'impactful' please open an Issue first and start a discussion. It is better to sound out what it is you want to achieve first, and try to come to a consensus on what the best approach is, especially when it impacts the structure or architecture of this codebase.
-
-Here are some general principles you should try to adhere to:
-* Keep it simple. Please, don't think like a high-level lang programmer. Think embedded, and keep code concise, without any unnecessary layers.
-* No dynamic memory allocation, except during setup/begin functions.
-* Use the same brace and indenting style that's in the core source modules. (A .clang-format is probably going to be added soon, but please do NOT retroactively re-format existing code. This just creates unnecessary diffs that make finding problems harder)
-
-Help us prioritize! Please react with thumbs-up to issues/PRs you care about most. We look at reaction counts when planning work.
-
-### Running unit tests
-
-To run unit tests, run the following command:
-
-```bash
-pio test --environment native --verbose
+```sh
+sudo apt install "$HOME/Downloads/meshcore-companion_1.18.0.cardputer.zero.1_arm64.deb"
 ```
 
-## Road-Map / To-Do
+The Full package installs the ARM64 Companion, configures and starts its user
+systemd service, and installs the LVGL app and MeshCore icon in AppLaunch.
+After the installer finishes, open **MeshCore** from **AppLaunch**. A SHA-256
+checksum file is attached to the GitHub release beside the `.deb`.
 
-There are a number of fairly major features in the pipeline, with no particular time-frames attached yet. In very rough chronological order:
-- [X] Companion radio: UI redesign
-- [X] Repeater + Room Server: add ACL's (like Sensor Node has)
-- [X] Standardise Bridge mode for repeaters
-- [ ] Repeater/Bridge: Standardise the Transport Codes for zoning/filtering
-- [X] Core + Repeater: enhanced zero-hop neighbour discovery
-- [ ] Core: round-trip manual path support
-- [ ] Companion + Apps: support for multiple sub-meshes (and 'off-grid' client repeat mode)
-- [ ] Core + Apps: support for LZW message compression
-- [ ] Core: dynamic CR (Coding Rate) for weak vs strong hops
-- [ ] Core: new framework for hosting multiple virtual nodes on one physical device
-- [ ] V2 protocol spec: discussion and consensus around V2 packet protocol, including path hashes, new encryption specs, etc
+## First-time radio setup
 
-## 📞 Get Support
+Power the Cardputer Zero off before fitting the CAP LoRa-1262; it is not
+hot-swappable. Secure the module and attach its LoRa antenna before powering
+the device. The Full package starts the Companion service automatically. Its
+BLE and TCP interfaces share the same Companion identity and radio.
 
-- Report bugs and request features on the [GitHub Issues](https://github.com/meshcore-dev/meshcore/issues) page.
-- Find additional guides and components on [my site](https://buymeacoffee.com/ripplebiz).
-- Join [MeshCore Discord](https://meshcore.gg) to chat with the developers and get help from the community.
+Use the official MeshCore mobile app over Bluetooth to set the radio's LoRa
+parameters:
+
+1. Enable Bluetooth on the phone and open the MeshCore app.
+2. Tap **Connect** in the top-right corner and select the device named
+   `MeshCore-<node name>`.
+3. After it connects and syncs, tap the settings gear. In **Settings**, scroll
+   to **Radio Settings** and tap **Choose Preset**.
+4. Select the preset used by your local MeshCore network. If the network uses
+   custom parameters, choose **Custom** and enter its frequency, bandwidth,
+   spreading factor, and coding rate. Choose parameters that comply with local
+   radio rules. All nodes that need to communicate must use matching radio
+   parameters.
+5. Tap the checkmark in the top-right corner to save. In the app, open
+   **Channels**, add or join the channel(s) used by your local network if
+   needed, select one, and verify reception of a message from another node.
+
+The menu labels above follow the [official MeshCore Quick Start Guide](https://files.liamcottle.net/MeshCore/Documentation/MeshCore_Quick_Start_Guide.pdf). The
+exact mobile-app build used during earlier Cardputer hardware checks was not
+recorded, so these labels need a final check against the app version used for
+the release test.
+
+Radio preset and region/flood scope are separate settings. Only set a scope if
+the local network uses one; ask its operator which scope applies. In official
+MeshCore mobile app versions that include the setting (added in app v1.43.0),
+the companion default scope is under **Settings → Experimental Settings**;
+see the [official default-scope note](https://blog.meshcore.io/2026/04/17/default-scope).
+A channel can also have its own scope, separate from the companion default.
+Configure a per-channel scope only when the network operator specifies it.
+The Cardputer Zero GUI does not configure LoRa radio parameters or
+region/flood scopes.
+
+The package does not install or change Linux kernel drivers, BlueZ, or device
+permissions. The Companion user must be allowed to access the image's SPI,
+I2C and GPIO device nodes, and the Bluetooth service and adapter must be
+available for BLE connections.
+
+The TCP listener defaults to loopback at `127.0.0.1:5000`. TCP has no
+network-layer authentication. LAN access is an explicit opt-in: configure
+`MESHCORE_TCP_BIND` for the Companion service and restart it. For example,
+`0.0.0.0` listens on all IPv4 interfaces; use it only on a trusted LAN and do
+not forward port 5000 to the Internet.
+
+## Upgrading
+
+Download the newer Full ARM64 `.deb` and run the same `sudo apt install`
+command shown above with its filename. The package updates both Companion and
+the GUI software. It makes a checksum-verified backup before upgrading and
+preserves the existing node identity, radio settings, channels, contacts, and
+saved GUI channel and direct-message history. The user systemd service keeps
+its previous running and boot-start state. Open **MeshCore** from AppLaunch
+after the package upgrade.
+
+On a fresh install, there is no existing identity or history to preserve: the
+Companion initializes its node data on first start and provides the built-in
+Public channel. Configure the radio with the mobile-app steps above and add or
+join the channels used by your local network.
+
+### Companion-only installation
+
+A Companion-only archive is prepared for installations that need the radio
+service without the GUI. It uses the same Companion binary and service setup;
+it omits the GUI and AppLaunch entry. The isolated packaging test verified
+Companion-only installation, service-state setup, data preservation, and
+adding the GUI later without restarting the service. The service and radio
+have been exercised on Cardputer Zero as part of the Full installation, but a
+fresh physical Companion-only installation with no GUI has not been separately
+validated for this release candidate. Companion-only artifacts are not yet
+published.
+
+## Build from a clean checkout
+
+The source checkout vendors LVGL and the Linux hardware/radio dependencies.
+The reproducible ARM64 build uses CMake 3.16 or newer, Make or Ninja, a host
+C/C++ toolchain, `pkg-config`, `readelf` (from `binutils`), `tar`, `gzip`, and
+`dpkg-deb`. BLE requires `gio-unix-2.0` development files. The cross-build uses
+**Zig 0.17.1** and a Debian 13 ARM64 sysroot matching the Cardputer image
+(AArch64, glibc 2.41). These are host build prerequisites; the sysroot and Zig
+binary are supplied by the builder and are not bundled in this repository.
+
+Clone the project repository and check out the release source. Replace
+`OWNER` with the GitHub account or organization that will own the repository:
+
+```sh
+git clone https://github.com/OWNER/meshcore-cardputer-zero.git meshcore-cardputer-zero
+cd meshcore-cardputer-zero
+git checkout v1.18.0-cardputer-zero.1
+```
+
+Run the host SimRadio and LVGL tests:
+
+```sh
+cmake -S . -B build-release-test -DCMAKE_BUILD_TYPE=Debug \
+  -DMESHCORE_LINUX_TCP_TESTS=ON \
+  -DMESHCORE_LINUX_SIM_RADIO_FD_BRIDGE=ON \
+  -DMESHCORE_LINUX_LVGL=ON
+cmake --build build-release-test -j4
+ctest --test-dir build-release-test --output-on-failure
+```
+
+Set `ZIG` and `CARDPUTER_SYSROOT` to the local paths for Zig 0.17.1 and the
+device-matched sysroot, then build the real-radio Companion and GUI:
+
+```sh
+ZIG=/path/to/zig-0.17.1/zig
+CARDPUTER_SYSROOT=/path/to/cardputer-zero-debian13-sysroot
+cmake -S . -B build-release-arm64 \
+  -DCMAKE_TOOLCHAIN_FILE=cmake/cardputer-zero-cross.cmake \
+  -DZIG_EXECUTABLE="$ZIG" \
+  -DCARDPUTER_SYSROOT="$CARDPUTER_SYSROOT" \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_C_FLAGS_RELEASE='-O3 -DNDEBUG -g0' \
+  -DCMAKE_CXX_FLAGS_RELEASE='-O3 -DNDEBUG -g0' \
+  -DCMAKE_EXE_LINKER_FLAGS_RELEASE='-Wl,-s' \
+  -DMESHCORE_NATIVE_LINUX_REAL_RADIO=ON \
+  -DMESHCORE_LINUX_BLE=ON \
+  -DMESHCORE_LINUX_TCP=ON \
+  -DMESHCORE_LINUX_MESSAGE_CHIME=ON \
+  -DMESHCORE_LINUX_LVGL=ON
+cmake --build build-release-arm64 -j4 \
+  --target meshcore-native-linux-companion-real-radio meshcore-linux-lvgl-app
+```
+
+The binaries are written under `build-release-arm64/`. Package both in the
+Full archive and build the Debian package with:
+
+```sh
+mkdir -p release-assets
+packaging/cardputer-zero/package-release.sh \
+  v1.18.0-cardputer-zero.1 \
+  build-release-arm64/meshcore-native-linux-companion-real-radio \
+  build-release-arm64/meshcore-linux-lvgl-app release-assets
+packaging/cardputer-zero-deb/build-full-deb.sh \
+  release-assets/meshcore-v1.18.0-cardputer-zero.1-full-linux-aarch64.tar.gz \
+  release-assets
+```
+
+The `.deb` and source archive are written to `release-assets/`. The package
+builder checks that both executables are AArch64. Generate the release
+checksum with:
+
+```sh
+sha256sum release-assets/meshcore-companion_1.18.0.cardputer.zero.1_arm64.deb \
+  > release-assets/meshcore-companion_1.18.0.cardputer.zero.1_arm64.deb.sha256
+```
+
+Run the disposable Full-package fresh-install and upgrade checks with:
+
+```sh
+bash tests/test_cardputer_zero_deb_package.sh \
+  release-assets/meshcore-v1.18.0-cardputer-zero.1-full-linux-aarch64.tar.gz
+```
+
+The archive and Debian package are generated from the checked-out source and
+the two ARM64 binaries. For a published release, attach the `.deb` and its
+`.sha256` file to the matching GitHub Release. Release assets are not
+committed to Git.
+
+## Updating to a newer upstream release
+
+The `cardputer-zero` branch is based on an official MeshCore release tag.
+To prepare an update, fetch upstream tags and create a work branch from the
+Cardputer release line, then merge the selected upstream Companion tag:
+
+```sh
+git remote add upstream https://github.com/meshcore-dev/MeshCore.git
+git fetch upstream --tags
+git switch -c update/companion-v1.18.1 cardputer-zero
+git merge --no-ff companion-v1.18.1
+```
+
+Resolve conflicts on the update branch. Review changes in the Companion
+protocol, transport interfaces, radio drivers, dependencies, licenses, and
+build scripts. Run the native test suite, build the Full ARM64 package, and
+verify it on Cardputer Zero before merging the update branch back into
+`cardputer-zero`. Tag a validated release as
+`v<upstream-version>-cardputer-zero.<revision>` (for example,
+`v1.18.1-cardputer-zero.1`). Do not publish a tag or package until the
+hardware acceptance checks pass.
+
+## Release verification status
+
+- The native SimRadio/LVGL and package tests cover Companion protocol flow,
+  GUI behavior, and fresh/upgrade installer state in disposable test homes.
+- The Full ARM64 package was installed as an upgrade on the development
+  Cardputer Zero. It preserved its identity/configuration files and saved channel/DM
+  history, and left one Companion process running with its service enabled.
+- The AppLaunch entry and icon were installed. Opening the newly installed
+  GUI binary from the physical AppLaunch menu still needs a direct device check.
+- A fresh physical install on a clean Cardputer Zero, reboot checks on a clean
+  image, and the published GitHub release-download flow remain unverified.
+
+## Licenses and upstream
+
+This project adapts the official [MeshCore Companion](https://github.com/meshcore-dev/MeshCore)
+under its upstream license. The Debian package includes notices for MeshCore,
+RadioLib, LVGL, Twemoji, fonts, the Linux hardware layer and the incoming
+chime. See `license.txt`, `third_party/RadioLib/LICENSE.txt`,
+`third_party/lvgl/LICENCE.txt`, the LVGL font attribution files, and the
+Linux hardware, audio, and Arduino-compatible dependency notices for the
+exact license and attribution details.
