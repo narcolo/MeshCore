@@ -22,8 +22,8 @@ callsign, private key, IP address or real conversation.
 
 ## Release
 
-This release candidate is **`v1.19.0-cardputer-zero.1`**. Its source is based
-on official MeshCore Companion **v1.19.0**, upstream tag
+Release **`v1.19.0-cardputer-zero.1`** is based on official MeshCore Companion
+**v1.19.0**, upstream tag
 [`companion-v1.19.0`](https://github.com/meshcore-dev/MeshCore/tree/companion-v1.19.0),
 commit [`a2921870ce519bc05db29e1a8aa6d717ba19624c`](https://github.com/meshcore-dev/MeshCore/commit/a2921870ce519bc05db29e1a8aa6d717ba19624c).
 The release line consists of this upstream base plus one Cardputer Zero
@@ -142,7 +142,7 @@ Companion-only installation, service-state setup, data preservation, and
 adding the GUI later without restarting the service. The service and radio
 have been exercised on Cardputer Zero as part of the Full installation, but a
 fresh physical Companion-only installation with no GUI has not been separately
-validated for this release candidate. Companion-only artifacts are not yet
+validated for this release. Companion-only artifacts are not yet
 published.
 
 ## Build from a clean checkout
