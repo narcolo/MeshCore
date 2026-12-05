@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "$0")/.." && pwd)"
-TMP="$(mktemp -d /tmp/meshcore-lifecycle-test.XXXXXX)"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/meshcore-lifecycle-test.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 HOME_TEST="$TMP/home"
 RUNTIME="$TMP/runtime"

@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 RELEASE_TAG="${MESHCORE_RELEASE_TAG:-v1.18.0-cardputer-zero.1}"
 RELEASE_VERSION="${RELEASE_TAG#v}"
-TMP="$(mktemp -d /tmp/meshcore-release-profile-test.XXXXXX)"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/meshcore-release-profile-test.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 grep -Fq 'tcp_interface.begin(tcp_bind ? tcp_bind : "127.0.0.1"' \
   "$ROOT/examples/companion_radio/main.cpp"
