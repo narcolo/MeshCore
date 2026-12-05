@@ -53,7 +53,7 @@ when its matching protocol acknowledgement is received.
 ## Install from GitHub Releases
 
 Download the **Full ARM64** package from the
-[(Planned) MeshCore for Cardputer Zero v1.19.0-cardputer-zero.1 release](https://github.com/OWNER/meshcore-cardputer-zero/releases/tag/v1.19.0-cardputer-zero.1):
+[MeshCore for Cardputer Zero v1.19.0-cardputer-zero.1 release](https://github.com/narcolo/meshcore-cardputer-zero/releases/tag/v1.19.0-cardputer-zero.1):
 
 `meshcore-companion_1.19.0.cardputer.zero.1_arm64.deb`
 
@@ -155,11 +155,10 @@ C/C++ toolchain, `pkg-config`, `readelf` (from `binutils`), `tar`, `gzip`, and
 (AArch64, glibc 2.41). These are host build prerequisites; the sysroot and Zig
 binary are supplied by the builder and are not bundled in this repository.
 
-Clone the project repository and check out the release source. Replace
-`OWNER` with the GitHub account or organization that will own the repository:
+Clone the project repository and check out the release source:
 
 ```sh
-git clone https://github.com/OWNER/meshcore-cardputer-zero.git meshcore-cardputer-zero
+git clone https://github.com/narcolo/meshcore-cardputer-zero.git meshcore-cardputer-zero
 cd meshcore-cardputer-zero
 git checkout v1.19.0-cardputer-zero.1
 ```
