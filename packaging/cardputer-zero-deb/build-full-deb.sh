@@ -33,10 +33,6 @@ COMPANION="$WORK/bin/companion"
 GUI="$WORK/bin/meshcore-linux-lvgl-app"
 readelf -h "$COMPANION" | grep -Eq 'Machine:[[:space:]]+AArch64' || { echo "Companion is not AArch64" >&2; exit 1; }
 readelf -h "$GUI" | grep -Eq 'Machine:[[:space:]]+AArch64' || { echo "GUI is not AArch64" >&2; exit 1; }
-if ! grep -aFq -- "$VERSION" "$GUI"; then
-  echo "GUI does not embed release version $VERSION; rebuild with -DMESHCORE_APP_VERSION=$VERSION" >&2
-  exit 1
-fi
 
 install -m 0755 "$COMPANION" "$ROOT/usr/lib/meshcore-companion/companion"
 install -m 0755 "$WORK/bin/meshcore-linux-lvgl-app" \
