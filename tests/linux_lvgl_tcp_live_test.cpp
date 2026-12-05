@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <memory>
@@ -88,8 +89,13 @@ bool containsText(const std::vector<UiMessage>& messages, const std::string& tex
 
 int main(int argc, char** argv) {
   if (argc < 2) { std::cerr << "usage: linux-lvgl-tcp-live-test SIM_COMPANION_BINARY\n"; return 2; }
-  char temp_template[] = "/tmp/meshcore-lvgl-live-XXXXXX";
-  char* root_c = mkdtemp(temp_template);
+  const char* temp_dir = std::getenv("TMPDIR");
+  std::string temp_template = (temp_dir && *temp_dir ? temp_dir : "/tmp");
+  if (temp_template.back() != '/') temp_template.push_back('/');
+  temp_template += "meshcore-lvgl-live-XXXXXX";
+  std::vector<char> temp_template_buf(temp_template.begin(), temp_template.end());
+  temp_template_buf.push_back('\0');
+  char* root_c = mkdtemp(temp_template_buf.data());
   if (!root_c) { std::cerr << "mkdtemp failed\n"; return 2; }
   const std::string root(root_c);
   const std::string node_a_dir = root + "/node-a";

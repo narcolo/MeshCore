@@ -432,7 +432,7 @@ if(MESHCORE_LINUX_TCP_TESTS)
       ${MC}/third_party/lvgl
       ${MC}/platform/linux/thirdparty/crypto)
     target_link_libraries(linux-lvgl-ui-test PRIVATE meshcore_lvgl)
-    add_test(NAME linux-lvgl-ui COMMAND linux-lvgl-ui-test /tmp/meshcore-lvgl-screenshots)
+    add_test(NAME linux-lvgl-ui COMMAND linux-lvgl-ui-test ${CMAKE_CURRENT_BINARY_DIR}/lvgl-screenshots)
     add_executable(linux-user-service-control-test
       ${MC}/tests/linux_user_service_control_test.cpp
       ${MC}/platform/linux/app/UserServiceControl.cpp)
