@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CompanionTools.h"
+#include "AppVersion.h"
 #include "ChannelHistoryStore.h"
 #include "ChannelMentions.h"
 #include "CompactStatusHeader.h"
@@ -18,6 +19,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace meshcore_linux {
@@ -25,7 +27,7 @@ namespace meshcore_linux {
 enum class UiScreen { Channels, ChannelManagement, Contacts, Tools, RepeaterDiscovery, ContactActions, ContactRoute, RepeaterLogin,
                       RepeaterPassword, LoginTimeoutActions, ResetPathConfirm,
                       RepeaterStatus, RepeaterNeighbours, Conversation, Service, KeyboardSettings,
-                      LanguageSettings, ThemeSettings };
+                      LanguageSettings, ThemeSettings, About };
 enum class UiKey { Up, Down, Left, Right, Enter, Send, Back, Backspace, Delete, Tab, PageUp, PageDown, Home, End, Actions, Service, Refresh };
 enum class ServiceAction { None, Start, Stop, Enable, Disable };
 enum class RepeaterDiscoveryState { Idle, Scanning, Results, NoReplies, CommandError };
@@ -95,6 +97,8 @@ class CompanionUi {
   UiTheme theme() const { return theme_; }
   size_t themeSelection() const { return theme_selection_; }
   size_t serviceSelectionForTest() const { return service_selection_; }
+  void setAppVersionForTest(std::string version) { app_version_ = std::move(version); }
+  const std::string& appVersion() const { return app_version_; }
   const std::string& languageStatus() const { return language_status_; }
   size_t keyboardLayoutSelection() const { return keyboard_layout_selection_; }
   const std::string& keyboardLayoutStatus() const { return keyboard_layout_status_; }
@@ -185,6 +189,7 @@ class CompanionUi {
   void renderKeyboardSettings();
   void renderLanguageSettings();
   void renderThemeSettings();
+  void renderAbout();
   void renderTools();
   void renderRepeaterDiscovery();
   void startRepeaterDiscovery();
@@ -240,6 +245,7 @@ class CompanionUi {
   ChannelHistoryStore history_store_;
   DirectMessageHistoryStore direct_history_store_;
   RepeaterLoginStore repeater_login_store_;
+  std::string app_version_ = appVersionFromReleaseManifest();
   std::vector<Channel> channels_;
   uint8_t channel_slot_count_ = 8;
   std::vector<Contact> contacts_;

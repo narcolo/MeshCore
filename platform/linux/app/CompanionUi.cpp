@@ -858,6 +858,13 @@ void CompanionUi::key(UiKey key_value) {
     }
     return;
   }
+  if (screen_ == UiScreen::About) {
+    if (key_value == UiKey::Back) {
+      screen_ = UiScreen::Service;
+      render();
+    }
+    return;
+  }
   if (screen_ == UiScreen::ChannelManagement) {
     handleChannelManagementKey(key_value);
     return;
@@ -967,8 +974,7 @@ void CompanionUi::key(UiKey key_value) {
         screen_ = UiScreen::ThemeSettings;
         render();
       } else {
-        screen_ = service_overlay_ ? return_screen_ : UiScreen::Channels;
-        service_overlay_ = false;
+        screen_ = UiScreen::About;
         render();
       }
     }
@@ -2373,7 +2379,8 @@ void CompanionUi::render() {
   else if (screen_ == UiScreen::Contacts) header_title = tr("nav.contacts");
   else if (screen_ == UiScreen::Tools) header_title = tr("nav.tools");
   else if (screen_ == UiScreen::Service || screen_ == UiScreen::KeyboardSettings ||
-           screen_ == UiScreen::LanguageSettings || screen_ == UiScreen::ThemeSettings)
+           screen_ == UiScreen::LanguageSettings || screen_ == UiScreen::ThemeSettings ||
+           screen_ == UiScreen::About)
     header_title = tr("nav.setup");
   else if (screen_ == UiScreen::RepeaterDiscovery) header_title = tr("nav.repeater_discovery");
   else if (screen_ == UiScreen::Conversation) {
@@ -2443,6 +2450,7 @@ void CompanionUi::render() {
   else if (screen_ == UiScreen::RepeaterStatus) renderRepeaterStatus();
   else if (screen_ == UiScreen::RepeaterNeighbours) renderRepeaterNeighbours();
   else if (screen_ == UiScreen::Service) renderService();
+  else if (screen_ == UiScreen::About) renderAbout();
   else if (screen_ == UiScreen::KeyboardSettings) renderKeyboardSettings();
   else if (screen_ == UiScreen::LanguageSettings) renderLanguageSettings();
   else if (screen_ == UiScreen::ThemeSettings) renderThemeSettings();
@@ -2501,6 +2509,7 @@ void CompanionUi::render() {
             ? tr("hint.confirm") :
         screen_ == UiScreen::RepeaterLogin
             ? (repeater_login_state_ == RepeaterLoginState::Waiting ? tr("hint.login_wait") : tr("hint.login_back")) :
+        screen_ == UiScreen::About ? tr("hint.back") :
         screen_ == UiScreen::Service ? tr("hint.setup") :
         screen_ == UiScreen::KeyboardSettings || screen_ == UiScreen::LanguageSettings || screen_ == UiScreen::ThemeSettings ? tr("hint.settings") :
         (composer_focused_ ? tr(editor_over_limit ? "hint.composer_blocked" : "hint.composer_send")
@@ -3533,18 +3542,30 @@ void CompanionUi::renderService() {
     label(item, selected ? ">" : " ", 5, 2, 18, 20,
           &lv_font_montserrat_16, kAccent);
 
-    const int value_width = std::min(150, std::max(42,
-        static_cast<int>(lv_text_get_width(value.c_str(), value.size(),
-                                           &lv_font_montserrat_16, 0)) + 4));
-    const int title_width = 268 - value_width - 5;
+    int value_width = 0;
+    int title_width = 268;
+    if (!value.empty()) {
+      const int measured_value = static_cast<int>(lv_text_get_width(
+          value.c_str(), static_cast<uint32_t>(value.size()), &lv_font_montserrat_16, 0)) + 4;
+      if (index == 6) {
+        const int measured_title = static_cast<int>(lv_text_get_width(
+            title.c_str(), static_cast<uint32_t>(title.size()), &lv_font_montserrat_16, 0));
+        if (measured_value + measured_title + 5 <= 268) value_width = measured_value;
+      } else {
+        value_width = std::min(150, std::max(42, measured_value));
+      }
+      if (value_width > 0) title_width = 268 - value_width - 5;
+    }
     lv_obj_t* title_label = label(item, title.c_str(), 27, 2, title_width, 20,
                                   &lv_font_montserrat_16, kText);
     lv_label_set_long_mode(title_label, LV_LABEL_LONG_DOT);
-    lv_obj_t* value_label = label(item, value.c_str(), 27 + title_width + 5, 2,
-                                  value_width, 20, &lv_font_montserrat_16,
-                                  selected ? kAccent : kMuted);
-    lv_obj_set_style_text_align(value_label, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_label_set_long_mode(value_label, LV_LABEL_LONG_DOT);
+    if (value_width > 0) {
+      lv_obj_t* value_label = label(item, value.c_str(), 27 + title_width + 5, 2,
+                                    value_width, 20, &lv_font_montserrat_16,
+                                    selected ? kAccent : kMuted);
+      lv_obj_set_style_text_align(value_label, LV_TEXT_ALIGN_RIGHT, 0);
+      lv_label_set_long_mode(value_label, LV_LABEL_LONG_DOT);
+    }
   };
   row(0, tr(service_running_ ? "setup.stop" : "setup.start"),
       tr(service_busy_ ? "setup.working" : service_running_ ? "setup.running" : "setup.stopped"));
@@ -3555,7 +3576,7 @@ void CompanionUi::renderService() {
       ? "setup.keyboard_us" : "setup.keyboard_summary_polish"));
   row(4, tr("setup.language"), tr(uiLanguages()[uiLanguageIndex(language_)].label_key));
   row(5, tr("setup.theme"), tr(uiThemeLabelKey(theme_)));
-  row(6, tr("setup.return"), tr("setup.channels_chat"));
+  row(6, tr("setup.about"), app_version_);
   const std::string companion_detail = companion_ready_
       ? tr("message.tcp_connected")
       : (status_.empty() || status_ == "TCP companion"
@@ -3571,10 +3592,23 @@ void CompanionUi::renderService() {
   lv_obj_update_layout(content_);
   if (selected_row) {
     if (service_selection_ == 6)
-      lv_obj_scroll_to_y(content_, 120, LV_ANIM_OFF); // Show Return and the wrapped connection detail.
+      lv_obj_scroll_to_y(content_, 120, LV_ANIM_OFF); // Show About and the wrapped connection detail.
     else
       lv_obj_scroll_to_view(selected_row, LV_ANIM_OFF);
   }
+}
+
+void CompanionUi::renderAbout() {
+  lv_obj_t* panel = lv_obj_create(content_);
+  lv_obj_remove_style_all(panel);
+  lv_obj_set_pos(panel, 1, 2);
+  lv_obj_set_size(panel, 308, 100);
+  stylePanel(panel, kRow);
+  const std::string product = tr("about.product");
+  const std::string license = tr("about.core_license");
+  label(panel, product.c_str(), 9, 6, 286, 22, &lv_font_montserrat_16, kText);
+  label(panel, app_version_.c_str(), 9, 37, 286, 22, &lv_font_montserrat_16, kAccent);
+  label(panel, license.c_str(), 9, 68, 286, 22, &lv_font_montserrat_16, kText);
 }
 
 void CompanionUi::renderKeyboardSettings() {

@@ -22,7 +22,7 @@ callsign, private key, IP address or real conversation.
 
 ## Release
 
-This release candidate is **`v1.19.0-cardputer-zero.1`**. Its source is based
+This release candidate is **`v1.19.0-cardputer-zero.2`**. Its source is based
 on official MeshCore Companion **v1.19.0**, upstream tag
 [`companion-v1.19.0`](https://github.com/meshcore-dev/MeshCore/tree/companion-v1.19.0),
 commit [`a2921870ce519bc05db29e1a8aa6d717ba19624c`](https://github.com/meshcore-dev/MeshCore/commit/a2921870ce519bc05db29e1a8aa6d717ba19624c).
@@ -50,17 +50,31 @@ Channel send acceptance means that the local Companion accepted the command;
 it does not prove radio delivery. A direct message is marked Delivered only
 when its matching protocol acknowledgement is received.
 
+## License
+
+MeshCore for Cardputer Zero is licensed under the MIT License. Bundled
+third-party components retain their respective licenses. See license.txt and
+the third-party notices for details.
+
+The Cardputer Zero contribution notice is in `NOTICE-CARDPUTER-ZERO.txt`.
+
+## Feedback
+
+This Linux port of MeshCore was developed with substantial AI assistance and
+tested on physical Cardputer Zero hardware. If you find a bug, have a question,
+or want to suggest an improvement, please [open a GitHub issue](https://github.com/narcolo/meshcore-cardputer-zero/issues). For bug reports, include the version shown in Setup → About and the steps to reproduce the problem.
+
 ## Install from GitHub Releases
 
 Download the **Full ARM64** package from the
-[MeshCore for Cardputer Zero v1.19.0-cardputer-zero.1 release](https://github.com/narcolo/meshcore-cardputer-zero/releases/tag/v1.19.0-cardputer-zero.1):
+[MeshCore for Cardputer Zero v1.19.0-cardputer-zero.2 release](https://github.com/narcolo/meshcore-cardputer-zero/releases/tag/v1.19.0-cardputer-zero.2):
 
-`meshcore-companion_1.19.0.cardputer.zero.1_arm64.deb`
+`meshcore-companion_1.19.0.cardputer.zero.2_arm64.deb`
 
 Save it in `~/Downloads`. On Cardputer Zero, run this command in Terminal:
 
 ```sh
-sudo apt install "$HOME/Downloads/meshcore-companion_1.19.0.cardputer.zero.1_arm64.deb"
+sudo apt install "$HOME/Downloads/meshcore-companion_1.19.0.cardputer.zero.2_arm64.deb"
 ```
 
 The Full package installs the ARM64 Companion, configures and starts its user
@@ -160,7 +174,7 @@ Clone the project repository and check out the release source:
 ```sh
 git clone https://github.com/narcolo/meshcore-cardputer-zero.git meshcore-cardputer-zero
 cd meshcore-cardputer-zero
-git checkout v1.19.0-cardputer-zero.1
+git checkout v1.19.0-cardputer-zero.2
 ```
 
 Run the host SimRadio and LVGL tests:
@@ -192,7 +206,8 @@ cmake -S . -B build-release-arm64 \
   -DMESHCORE_LINUX_BLE=ON \
   -DMESHCORE_LINUX_TCP=ON \
   -DMESHCORE_LINUX_MESSAGE_CHIME=ON \
-  -DMESHCORE_LINUX_LVGL=ON
+  -DMESHCORE_LINUX_LVGL=ON \
+  -DMESHCORE_APP_VERSION=v1.19.0-cardputer-zero.2
 cmake --build build-release-arm64 -j4 \
   --target meshcore-native-linux-companion-real-radio meshcore-linux-lvgl-app
 ```
@@ -203,11 +218,11 @@ Full archive and build the Debian package with:
 ```sh
 mkdir -p release-assets
 packaging/cardputer-zero/package-release.sh \
-  v1.19.0-cardputer-zero.1 \
+  v1.19.0-cardputer-zero.2 \
   build-release-arm64/meshcore-native-linux-companion-real-radio \
   build-release-arm64/meshcore-linux-lvgl-app release-assets
 packaging/cardputer-zero-deb/build-full-deb.sh \
-  release-assets/meshcore-v1.19.0-cardputer-zero.1-full-linux-aarch64.tar.gz \
+  release-assets/meshcore-v1.19.0-cardputer-zero.2-full-linux-aarch64.tar.gz \
   release-assets
 ```
 
@@ -216,15 +231,15 @@ builder checks that both executables are AArch64. Generate the release
 checksum with:
 
 ```sh
-sha256sum release-assets/meshcore-companion_1.19.0.cardputer.zero.1_arm64.deb \
-  > release-assets/meshcore-companion_1.19.0.cardputer.zero.1_arm64.deb.sha256
+sha256sum release-assets/meshcore-companion_1.19.0.cardputer.zero.2_arm64.deb \
+  > release-assets/meshcore-companion_1.19.0.cardputer.zero.2_arm64.deb.sha256
 ```
 
 Run the disposable Full-package fresh-install and upgrade checks with:
 
 ```sh
 bash tests/test_cardputer_zero_deb_package.sh \
-  release-assets/meshcore-v1.19.0-cardputer-zero.1-full-linux-aarch64.tar.gz
+  release-assets/meshcore-v1.19.0-cardputer-zero.2-full-linux-aarch64.tar.gz
 ```
 
 The archive and Debian package are generated from the checked-out source and
@@ -271,8 +286,9 @@ acceptance checks pass.
   Zero and its AppLaunch, BLE, channel and private-channel messaging checks passed.
 - The v1.19 Full package passed the disposable fresh-install and upgrade tests,
   preserving fixture identity/configuration, channels, contacts and GUI history.
-- This v1.19 package has not been installed on hardware. AppLaunch startup,
-  BLE configuration/discovery and LoRa reception still require device checks.
+- The v1.19.0-cardputer-zero.2 candidate has not yet been installed on
+  hardware. Its About version, AppLaunch startup, BLE configuration/discovery,
+  and LoRa reception still require device checks.
 - A fresh physical install, clean-image reboot checks, and GitHub release
   download flow remain unverified.
 

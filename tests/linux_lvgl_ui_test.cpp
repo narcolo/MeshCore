@@ -101,6 +101,62 @@ int main(int argc, char** argv) {
   std::filesystem::create_directories(out);
   assert(createSimulatorDisplay());
 
+  // About reads the exact release string from the manifest installed by the
+  // Debian package, so it remains available while Companion is stopped.
+  {
+    const std::string about_state = out + "/about-state";
+    std::filesystem::remove_all(about_state);
+    std::filesystem::create_directories(about_state);
+    const std::string manifest = about_state + "/RELEASE-MANIFEST.txt";
+    {
+      std::ofstream file(manifest);
+      file << "Release: v1.19.0-cardputer-zero.2\n"
+              "Profile: full\nArchitecture: aarch64\n";
+    }
+    const std::string release_version = appVersionFromReleaseManifest(manifest);
+    assert(release_version == "v1.19.0-cardputer-zero.2");
+    assert(appVersionFromReleaseManifest(about_state + "/missing-manifest") == appBuildVersion());
+    assert(uiText(kEnglishLanguage, "about.core_license") == "MIT License");
+    assert(uiText(kPolishLanguage, "about.core_license") == "Licencja MIT");
+    FakeTransport about_io;
+    CompanionTools about_client(about_io);
+    CompanionUi about_ui(about_client, {{0, "Public"}}, about_state,
+                         std::vector<uint8_t>(32, 0x78));
+    about_ui.setAppVersionForTest(release_version);
+    about_ui.setServiceState("Stopped", false, false, false);
+    about_ui.key(UiKey::Service);
+    for (int i = 0; i < 6; ++i) about_ui.key(UiKey::Down);
+    assert(about_ui.serviceSelectionForTest() == 6);
+    assert(saveSimulatorScreenshot(out + "/setup-about-en-320x170.ppm"));
+    about_ui.key(UiKey::Enter);
+    assert(about_ui.screen() == UiScreen::About);
+    assert(about_ui.appVersion() == "v1.19.0-cardputer-zero.2");
+    assert(about_io.outgoing.empty()); // About works with Companion stopped and is read-only.
+    assert(saveSimulatorScreenshot(out + "/about-en-320x170.ppm"));
+    about_ui.key(UiKey::Back);
+    assert(about_ui.screen() == UiScreen::Service);
+    assert(about_ui.serviceSelectionForTest() == 6);
+
+    // Polish localization changes both the Setup row and standard Esc footer.
+    about_ui.key(UiKey::Up);
+    about_ui.key(UiKey::Up);
+    about_ui.key(UiKey::Enter); // Language row.
+    assert(about_ui.screen() == UiScreen::LanguageSettings);
+    about_ui.key(UiKey::Down);
+    about_ui.key(UiKey::Enter);
+    assert(about_ui.language() == kPolishLanguage);
+    about_ui.key(UiKey::Back);
+    about_ui.key(UiKey::Down);
+    about_ui.key(UiKey::Down);
+    assert(about_ui.serviceSelectionForTest() == 6);
+    about_ui.key(UiKey::Enter);
+    assert(about_ui.screen() == UiScreen::About);
+    assert(saveSimulatorScreenshot(out + "/about-pl-320x170.ppm"));
+    about_ui.key(UiKey::Back);
+    assert(about_ui.screen() == UiScreen::Service);
+    assert(about_ui.serviceSelectionForTest() == 6);
+  }
+
   // Theme selection is applied and persisted as soon as F/X changes the
   // focused option. Back returns to the same Setup row and relaunch restores it.
   {
@@ -1662,8 +1718,12 @@ int main(int argc, char** argv) {
   ui.key(UiKey::Back);
   ui.key(UiKey::Down);
   ui.key(UiKey::Down);
-  ui.key(UiKey::Down); // Language and Theme rows precede Return.
+  ui.key(UiKey::Down); // Move from Keyboard to the final About row.
   ui.key(UiKey::Enter);
+  assert(ui.screen() == UiScreen::About);
+  ui.key(UiKey::Back);
+  assert(ui.screen() == UiScreen::Service && ui.serviceSelectionForTest() == 6);
+  ui.key(UiKey::Back);
   assert(ui.screen() == UiScreen::Conversation);
 
   // Service screen navigation exposes the saved layout without changing the
@@ -1682,6 +1742,9 @@ int main(int argc, char** argv) {
   ui.key(UiKey::Down);
   ui.key(UiKey::Down);
   ui.key(UiKey::Enter);
+  assert(ui.screen() == UiScreen::About);
+  ui.key(UiKey::Back);
+  ui.key(UiKey::Back);
   assert(ui.screen() == UiScreen::Conversation);
 
   // Polish Alt chords produce Unicode codepoints, do not move the message
@@ -3783,7 +3846,7 @@ int main(int argc, char** argv) {
         assert(saveSimulatorScreenshot(prefix + "-setup-start-row-320x170.ppm"));
         for (int i = 0; i < 5; ++i) theme_ui.key(UiKey::Down);
         assert(saveSimulatorScreenshot(prefix + "-setup-320x170.ppm"));
-        theme_ui.key(UiKey::Down); // Return row keeps the wrapped Companion status visible.
+        theme_ui.key(UiKey::Down); // About row keeps the wrapped Companion status visible.
         assert(theme_ui.serviceSelectionVisibleForTest());
         assert(saveSimulatorScreenshot(prefix + "-setup-connection-detail-320x170.ppm"));
         theme_ui.key(UiKey::Up);

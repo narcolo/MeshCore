@@ -18,6 +18,10 @@ if [[ "${MESHCORE_SKIP_ARCH_CHECK:-0}" != 1 ]]; then
   readelf -h "$COMPANION" | grep -Eq 'Machine:[[:space:]]+AArch64' || { echo "Companion is not AArch64" >&2; exit 1; }
   readelf -h "$GUI" | grep -Eq 'Machine:[[:space:]]+AArch64' || { echo "GUI is not AArch64" >&2; exit 1; }
 fi
+if ! grep -aFq -- "$VERSION" "$GUI"; then
+  echo "GUI does not embed release version $VERSION; rebuild with -DMESHCORE_APP_VERSION=$VERSION" >&2
+  exit 1
+fi
 
 ROOT="$(cd -- "$(dirname -- "$0")/../.." && pwd)"
 SOURCE_COMMIT="${MESHCORE_SOURCE_COMMIT:-$(git -C "$ROOT" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)}"
@@ -38,6 +42,8 @@ cp "$ROOT/README.md" "$COMMON/README.md"
 # Binary distributions must carry notices for the code and assets statically
 # linked into the Linux Companion and GUI.
 cp "$ROOT/license.txt" "$COMMON/licenses/MeshCore-MIT.txt"
+cp "$ROOT/NOTICE-CARDPUTER-ZERO.txt" \
+   "$COMMON/licenses/NOTICE-CARDPUTER-ZERO.txt"
 cp "$ROOT/platform/linux/hardware/LICENSE-CardMesh.txt" \
    "$COMMON/licenses/CardMesh-LinuxHardware-MIT.txt"
 cp "$ROOT/platform/linux/hardware/NOTICE.md" "$COMMON/licenses/CardMesh-LinuxHardware-NOTICE.md"

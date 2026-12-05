@@ -33,6 +33,10 @@ COMPANION="$WORK/bin/companion"
 GUI="$WORK/bin/meshcore-linux-lvgl-app"
 readelf -h "$COMPANION" | grep -Eq 'Machine:[[:space:]]+AArch64' || { echo "Companion is not AArch64" >&2; exit 1; }
 readelf -h "$GUI" | grep -Eq 'Machine:[[:space:]]+AArch64' || { echo "GUI is not AArch64" >&2; exit 1; }
+if ! grep -aFq -- "$VERSION" "$GUI"; then
+  echo "GUI does not embed release version $VERSION; rebuild with -DMESHCORE_APP_VERSION=$VERSION" >&2
+  exit 1
+fi
 
 install -m 0755 "$COMPANION" "$ROOT/usr/lib/meshcore-companion/companion"
 install -m 0755 "$WORK/bin/meshcore-linux-lvgl-app" \
@@ -54,6 +58,8 @@ cp -a "$WORK/licenses/." "$ROOT/usr/share/doc/meshcore-companion/licenses/"
 find "$ROOT" -type d -exec chmod 0755 {} +
 find "$ROOT/usr/share/doc/meshcore-companion/licenses" -type f -exec chmod 0644 {} +
 install -m 0644 "$WORK/README.md" "$ROOT/usr/share/doc/meshcore-companion/README"
+install -m 0644 "$WORK/RELEASE-MANIFEST.txt" \
+  "$ROOT/usr/share/doc/meshcore-companion/RELEASE-MANIFEST.txt"
 install -m 0755 "$(dirname "$0")/postinst" "$ROOT/DEBIAN/postinst"
 sed -i "s/@MESHCORE_RELEASE_VERSION@/$RELEASE_VERSION/" "$ROOT/DEBIAN/postinst"
 install -m 0755 "$(dirname "$0")/prerm" "$ROOT/DEBIAN/prerm"

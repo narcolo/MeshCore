@@ -32,6 +32,10 @@ contents="$(dpkg-deb --contents "$DEB")"
 grep -q 'usr/share/APPLaunch/applications/meshcore-companion.desktop' <<<"$contents"
 grep -q 'usr/share/APPLaunch/share/images/meshcore-companion.png' <<<"$contents"
 grep -q 'usr/lib/systemd/user/meshcore-companion.service' <<<"$contents"
+grep -q 'usr/share/doc/meshcore-companion/RELEASE-MANIFEST.txt' <<<"$contents"
+grep -q 'usr/share/doc/meshcore-companion/licenses/MeshCore-MIT.txt' <<<"$contents"
+grep -q 'usr/share/doc/meshcore-companion/licenses/NOTICE-CARDPUTER-ZERO.txt' <<<"$contents"
+grep -q 'usr/share/doc/meshcore-companion/licenses/RadioLib-NOTICE.md' <<<"$contents"
 
 cat > "$TMP/systemctl" <<'EOF'
 #!/usr/bin/env bash
@@ -73,6 +77,8 @@ mkdir -p "$STAGE" "$OLD_STAGE" "$HOME_TEST/meshcore-native-linux-test/real-radio
   "$HOME_TEST/.local/state/meshcore-cardputer"
 dpkg-deb --extract "$DEB" "$STAGE"
 dpkg-deb --control "$DEB" "$STAGE/DEBIAN"
+[[ "$(sed -n 's/^Release: //p' "$STAGE/usr/share/doc/meshcore-companion/RELEASE-MANIFEST.txt")" == "$RELEASE_TAG" ]]
+grep -aFq -- "$RELEASE_TAG" "$STAGE/usr/share/APPLaunch/bin/meshcore-companion-gui"
 if [[ -n "$OLD_DEB" ]]; then
   dpkg-deb --extract "$OLD_DEB" "$OLD_STAGE"
   dpkg-deb --control "$OLD_DEB" "$OLD_STAGE/DEBIAN"

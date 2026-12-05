@@ -30,6 +30,8 @@ option(MESHCORE_LINUX_LVGL
   "Build the optional 320x170 LVGL Cardputer keyboard app (uses vendored LVGL 9.2.2)." OFF)
 set(MESHCORE_APP_LAUNCH_ROOT "/usr/share/APPLaunch" CACHE PATH
   "Cardputer Zero AppLaunch data root for the MeshCore desktop entry and icon.")
+set(MESHCORE_APP_VERSION "development" CACHE STRING
+  "Version embedded in the LVGL GUI when release metadata is not installed.")
 
 option(MESHCORE_LINUX_SIM_RADIO_FD_BRIDGE
   "Enable opt-in pipe bridging between separate SimRadio processes for local TCP integration tests." OFF)
@@ -315,6 +317,7 @@ if(MESHCORE_LINUX_LVGL)
   target_link_libraries(meshcore_lvgl PUBLIC m)
 
   add_executable(meshcore-linux-lvgl-app
+    ${MC}/platform/linux/app/AppVersion.cpp
     ${MC}/platform/linux/app/CompanionTools.cpp
     ${MC}/platform/linux/app/ChannelHistoryStore.cpp
     ${MC}/platform/linux/app/DirectMessageHistoryStore.cpp
@@ -339,6 +342,8 @@ if(MESHCORE_LINUX_LVGL)
     ${MC}/third_party/lvgl
     ${MC}/platform/linux/thirdparty/crypto)
   target_link_libraries(meshcore-linux-lvgl-app PRIVATE meshcore_lvgl)
+  target_compile_definitions(meshcore-linux-lvgl-app PRIVATE
+    MESHCORE_APP_VERSION=\"${MESHCORE_APP_VERSION}\")
   install(TARGETS meshcore-linux-lvgl-app RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
   install(FILES ${MC}/platform/linux/app/meshcore.desktop
     DESTINATION ${MESHCORE_APP_LAUNCH_ROOT}/applications)
@@ -410,6 +415,7 @@ if(MESHCORE_LINUX_TCP_TESTS)
   if(MESHCORE_LINUX_LVGL)
     add_executable(linux-lvgl-ui-test
       ${MC}/tests/linux_lvgl_ui_test.cpp
+      ${MC}/platform/linux/app/AppVersion.cpp
       ${MC}/platform/linux/app/CompanionTools.cpp
       ${MC}/platform/linux/app/ChannelHistoryStore.cpp
       ${MC}/platform/linux/app/DirectMessageHistoryStore.cpp
@@ -427,6 +433,8 @@ if(MESHCORE_LINUX_TCP_TESTS)
       ${MC}/platform/linux/thirdparty/crypto/Hash.cpp
       ${MC}/platform/linux/thirdparty/crypto/SHA256.cpp
       ${MC}/platform/linux/app/CompanionUi.cpp)
+    target_compile_definitions(linux-lvgl-ui-test PRIVATE
+      MESHCORE_APP_VERSION=\"${MESHCORE_APP_VERSION}\")
     target_include_directories(linux-lvgl-ui-test PRIVATE
       ${MC}/platform/linux/app
       ${MC}/third_party/lvgl
@@ -440,6 +448,7 @@ if(MESHCORE_LINUX_TCP_TESTS)
     if(MESHCORE_LINUX_SIM_RADIO_FD_BRIDGE AND NOT MESHCORE_NATIVE_LINUX_REAL_RADIO)
       add_executable(linux-lvgl-tcp-live-test
         ${MC}/tests/linux_lvgl_tcp_live_test.cpp
+        ${MC}/platform/linux/app/AppVersion.cpp
         ${MC}/platform/linux/app/CompanionTools.cpp
         ${MC}/platform/linux/app/ChannelHistoryStore.cpp
         ${MC}/platform/linux/app/DirectMessageHistoryStore.cpp

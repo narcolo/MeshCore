@@ -13,7 +13,7 @@ grep -Fq 'begin(const char* bind_address = "127.0.0.1", uint16_t port = 5000)' \
 BIN_COMPANION="$TMP/companion-fixture"
 BIN_GUI="$TMP/gui-fixture"
 printf '#!/bin/sh\nexit 0\n' > "$BIN_COMPANION"
-printf '#!/bin/sh\nexit 0\n' > "$BIN_GUI"
+printf '#!/bin/sh\n# embedded release version: %s\nexit 0\n' "$RELEASE_TAG" > "$BIN_GUI"
 chmod 0755 "$BIN_COMPANION" "$BIN_GUI"
 
 MESHCORE_SKIP_ARCH_CHECK=1 "$ROOT/packaging/cardputer-zero/package-release.sh" \
