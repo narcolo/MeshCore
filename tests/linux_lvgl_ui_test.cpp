@@ -116,6 +116,8 @@ int main(int argc, char** argv) {
     const std::string release_version = appVersionFromReleaseManifest(manifest);
     assert(release_version == "v1.19.0-cardputer-zero.2");
     assert(appVersionFromReleaseManifest(about_state + "/missing-manifest") == appBuildVersion());
+    assert(uiText(kEnglishLanguage, "about.product") == "MeshCore for M5 CardputerZero");
+    assert(uiText(kPolishLanguage, "about.product") == "MeshCore for M5 CardputerZero");
     assert(uiText(kEnglishLanguage, "about.core_license") == "MIT License");
     assert(uiText(kPolishLanguage, "about.core_license") == "Licencja MIT");
     FakeTransport about_io;

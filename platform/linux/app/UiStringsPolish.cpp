@@ -151,7 +151,7 @@ const UiTextDictionary& polishUiDictionary()
     {"setup.disabled", "Wyłączone"}, {"setup.display_sleep", "Wygaszanie ekranu"},
     {"setup.off", "Wył."}, {"setup.seconds", "{count} s"},
     {"setup.about", "O programie"},
-    {"about.product", "MeshCore for Cardputer Zero"},
+    {"about.product", "MeshCore for M5 CardputerZero"},
     {"about.core_license", "Licencja MIT"},
     {"setup.keyboard", "Klawiatura"}, {"setup.language", "Język"},
     {"setup.theme", "Motyw"}, {"setup.theme_default", "Domyślny"},

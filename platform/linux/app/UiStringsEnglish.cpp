@@ -141,7 +141,7 @@ const UiTextDictionary& englishUiDictionary()
     {"setup.disabled", "Disabled"}, {"setup.display_sleep", "Display sleep"},
     {"setup.off", "Off"}, {"setup.seconds", "{count} sec"},
     {"setup.about", "About"},
-    {"about.product", "MeshCore for Cardputer Zero"},
+    {"about.product", "MeshCore for M5 CardputerZero"},
     {"about.core_license", "MIT License"},
     {"setup.keyboard", "Keyboard"}, {"setup.language", "Language"},
     {"setup.theme", "Theme"}, {"setup.theme_default", "Default"},

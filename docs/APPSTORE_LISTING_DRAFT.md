@@ -4,12 +4,12 @@ Status: prepared for review; not submitted. A Store share code still needs to be
 assigned. The Full package also needs a Store-compatible service unit before
 submission.
 
-- **App name:** MeshCore for Cardputer Zero
+- **App name:** MeshCore for M5 CardputerZero
 - **Package:** `meshcore-companion`
 - **Candidate version:** `1.19.0.cardputer.zero.2`
-- **Summary:** Keyboard-first MeshCore messaging for Cardputer Zero.
+- **Summary:** Keyboard-first MeshCore messaging for M5 CardputerZero.
 - **Description:** A native Linux MeshCore Companion and compact keyboard-driven
-  LVGL app for M5Stack Cardputer Zero with the CAP LoRa-1262. Browse channels
+  LVGL app for M5 CardputerZero with the CAP LoRa-1262. Browse channels
   and contacts, send channel messages and direct messages, inspect repeater
   status and neighbours, and use English or Polish. The background Companion
   continues receiving messages when the GUI is closed. Configure LoRa settings

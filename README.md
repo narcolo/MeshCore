@@ -1,8 +1,8 @@
-# MeshCore for M5Stack Cardputer Zero
+# MeshCore for M5 CardputerZero
 
-MeshCore for Cardputer Zero runs on Debian Linux/ARM64 with the M5Stack CAP
+MeshCore for M5 CardputerZero runs on Debian Linux/ARM64 with the M5Stack CAP
 LoRa-1262. It brings the MeshCore Companion radio service and a keyboard-first
-LVGL app to the Cardputer Zero's 320×170 display.
+LVGL app to the M5 CardputerZero's 320×170 display.
 
 This is a native Linux adaptation of the official Companion, not a separate
 mesh implementation. The Companion owns one `MyMesh` instance, identity,
@@ -52,7 +52,7 @@ when its matching protocol acknowledgement is received.
 
 ## License
 
-MeshCore for Cardputer Zero is licensed under the MIT License. Bundled
+MeshCore for M5 CardputerZero is licensed under the MIT License. Bundled
 third-party components retain their respective licenses. See license.txt and
 the third-party notices for details.
 
@@ -61,17 +61,17 @@ The Cardputer Zero contribution notice is in `NOTICE-CARDPUTER-ZERO.txt`.
 ## Feedback
 
 This Linux port of MeshCore was developed with substantial AI assistance and
-tested on physical Cardputer Zero hardware. If you find a bug, have a question,
+tested on physical M5 CardputerZero hardware. If you find a bug, have a question,
 or want to suggest an improvement, please [open a GitHub issue](https://github.com/narcolo/meshcore-cardputer-zero/issues). For bug reports, include the version shown in Setup → About and the steps to reproduce the problem.
 
 ## Install from GitHub Releases
 
 Download the **Full ARM64** package from the
-[MeshCore for Cardputer Zero v1.19.0-cardputer-zero.2 release](https://github.com/narcolo/meshcore-cardputer-zero/releases/tag/v1.19.0-cardputer-zero.2):
+[MeshCore for M5 CardputerZero v1.19.0-cardputer-zero.2 release](https://github.com/narcolo/meshcore-cardputer-zero/releases/tag/v1.19.0-cardputer-zero.2):
 
 `meshcore-companion_1.19.0.cardputer.zero.2_arm64.deb`
 
-Save it in `~/Downloads`. On Cardputer Zero, run this command in Terminal:
+Save it in `~/Downloads`. On M5 CardputerZero, run this command in Terminal:
 
 ```sh
 sudo apt install "$HOME/Downloads/meshcore-companion_1.19.0.cardputer.zero.2_arm64.deb"
@@ -84,7 +84,7 @@ checksum file is attached to the GitHub release beside the `.deb`.
 
 ## First-time radio setup
 
-Power the Cardputer Zero off before fitting the CAP LoRa-1262; it is not
+Power the M5 CardputerZero off before fitting the CAP LoRa-1262; it is not
 hot-swappable. Secure the module and attach its LoRa antenna before powering
 the device. The Full package starts the Companion service automatically. Its
 BLE and TCP interfaces share the same Companion identity and radio.
@@ -118,7 +118,7 @@ the companion default scope is under **Settings → Experimental Settings**;
 see the [official default-scope note](https://blog.meshcore.io/2026/04/17/default-scope).
 A channel can also have its own scope, separate from the companion default.
 Configure a per-channel scope only when the network operator specifies it.
-The Cardputer Zero GUI does not configure LoRa radio parameters or
+The M5 CardputerZero GUI does not configure LoRa radio parameters or
 region/flood scopes.
 
 The package does not install or change Linux kernel drivers, BlueZ, or device
@@ -154,7 +154,7 @@ service without the GUI. It uses the same Companion binary and service setup;
 it omits the GUI and AppLaunch entry. The isolated packaging test verified
 Companion-only installation, service-state setup, data preservation, and
 adding the GUI later without restarting the service. The service and radio
-have been exercised on Cardputer Zero as part of the Full installation, but a
+have been exercised on M5 CardputerZero as part of the Full installation, but a
 fresh physical Companion-only installation with no GUI has not been separately
 validated for this release candidate. Companion-only artifacts are not yet
 published.
@@ -271,7 +271,7 @@ git merge --continue
 ```
 
 Review Companion protocol, transport, radio, persistence and dependency changes
-in the resulting merge. Verify the Full package on Cardputer Zero before merging
+in the resulting merge. Verify the Full package on M5 CardputerZero before merging
 the upgrade branch back into `cardputer-zero`. Use
 `v<upstream-version>-cardputer-zero.<revision>` for the validated release tag.
 See [the upgrade workflow](docs/UPSTREAM_UPGRADE_WORKFLOW.md) for all script
