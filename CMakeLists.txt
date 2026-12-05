@@ -61,6 +61,7 @@ set(MC_CORE_COMMON_SOURCES
   ${MC}/src/helpers/BaseChatMesh.cpp
   ${MC}/src/helpers/ClientACL.cpp
   ${MC}/src/helpers/CommonCLI.cpp
+  ${MC}/src/helpers/CommonGpsPrefs.cpp
   ${MC}/src/helpers/CommonRadioPrefs.cpp
   ${MC}/src/helpers/ConfigSerializer.cpp
   ${MC}/src/helpers/DynamicConfigSerializer.cpp
