@@ -22,7 +22,7 @@ callsign, private key, IP address or real conversation.
 
 ## Release
 
-This release candidate is **`v1.19.0-cardputer-zero.2`**. Its source is based
+This release is **`v1.19.0-cardputer-zero.2`**. Its source is based
 on official MeshCore Companion **v1.19.0**, upstream tag
 [`companion-v1.19.0`](https://github.com/meshcore-dev/MeshCore/tree/companion-v1.19.0),
 commit [`a2921870ce519bc05db29e1a8aa6d717ba19624c`](https://github.com/meshcore-dev/MeshCore/commit/a2921870ce519bc05db29e1a8aa6d717ba19624c).
@@ -286,11 +286,20 @@ acceptance checks pass.
   Zero and its AppLaunch, BLE, channel and private-channel messaging checks passed.
 - The v1.19 Full package passed the disposable fresh-install and upgrade tests,
   preserving fixture identity/configuration, channels, contacts and GUI history.
-- The v1.19.0-cardputer-zero.2 candidate has not yet been installed on
-  hardware. Its About version, AppLaunch startup, BLE configuration/discovery,
-  and LoRa reception still require device checks.
-- A fresh physical install, clean-image reboot checks, and GitHub release
-  download flow remain unverified.
+- The Full ARM64 package was built from commit
+  `78fc58b15e296eae6c0c974f76c26264aa1864ae` and installed over
+  `1.19.0.cardputer.zero.1` on M5 CardputerZero. AppLaunch opens MeshCore and
+  Setup → About shows `v1.19.0-cardputer-zero.2`.
+- The upgrade kept the Companion service enabled and running with exactly one
+  process. The node identity, radio settings, channels, contacts and saved GUI
+  history match the immediate pre-upgrade backup.
+- BLE discovery and public/private channel messaging were verified on this
+  device with the preceding 1.19 package. They were not repeated after the
+  `.2` upgrade. A clean-image install and terminal-free installation are not
+  verified; the Full `.deb` currently uses the documented Terminal command.
+- After the upgrade, AppLaunch once displayed inverted colors following a
+  MeshCore session. A device reboot restored normal colors. The display-state
+  transition has not yet been reproduced or fully diagnosed.
 
 ## Licenses and upstream
 
