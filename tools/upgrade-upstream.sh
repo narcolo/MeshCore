@@ -168,7 +168,11 @@ MESHCORE_SOURCE_COMMIT="$source_commit" MESHCORE_SOURCE_STATE=clean-committed-so
   "$ARM64_BUILD/meshcore-linux-lvgl-app" "$OUTPUT_DIR"
 archive="$OUTPUT_DIR/meshcore-${RELEASE_TAG}-full-linux-aarch64.tar.gz"
 "$WORKTREE/packaging/cardputer-zero-deb/build-full-deb.sh" "$archive" "$OUTPUT_DIR"
-bash "$WORKTREE/tests/test_cardputer_zero_deb_package.sh" "$archive"
+package_test_args=("$archive")
+if [[ -n "${MESHCORE_PREVIOUS_RELEASE_ARCHIVE:-}" ]]; then
+  package_test_args+=("$MESHCORE_PREVIOUS_RELEASE_ARCHIVE")
+fi
+bash "$WORKTREE/tests/test_cardputer_zero_deb_package.sh" "${package_test_args[@]}"
 deb_version="${RELEASE_TAG#v}"
 deb_version="${deb_version//-/.}"
 deb="$OUTPUT_DIR/meshcore-companion_${deb_version}_arm64.deb"

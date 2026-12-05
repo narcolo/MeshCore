@@ -33,6 +33,10 @@ Companion and GUI, packages the Full release, runs disposable package tests,
 and writes a `.sha256` file. Build/cache files go under `/tmp`; release assets
 go to a sibling `release-assets-1.19.0/` directory. Override paths with
 `MESHCORE_BUILD_ROOT`, `MESHCORE_OUTPUT_DIR`, and `--worktree PATH` when needed.
+To exercise an in-place transition from a previous Full package, set
+`MESHCORE_PREVIOUS_RELEASE_ARCHIVE` to its Full release `.tar.gz`; the package
+test then installs that version into a disposable test home before upgrading
+to the candidate.
 
 The proposed release tag is `v1.19.0-cardputer-zero.1`. To use another
 revision for the same upstream version, set `MESHCORE_RELEASE_TAG` explicitly.
@@ -63,5 +67,6 @@ until the review and hardware acceptance checks are complete.
 `tests/test_cardputer_zero_deb_package.sh` installs and upgrades packages in a
 disposable test home, checking that the simulated Companion data directory and
 GUI message-history snapshot hashes remain unchanged. This test does not touch
-device data. A real 1.18-to-1.19 in-place upgrade still needs separate
+device data. Pass the previous release archive to specifically verify a
+1.18-to-1.19 package transition. Any real in-place upgrade still needs separate
 Cardputer Zero acceptance testing before release.
