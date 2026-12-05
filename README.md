@@ -22,10 +22,10 @@ callsign, private key, IP address or real conversation.
 
 ## Release
 
-This first release is **`v1.18.0-cardputer-zero.1`**. Its source is based on
-official MeshCore Companion **v1.18.0**, upstream tag
-[`companion-v1.18.0`](https://github.com/meshcore-dev/MeshCore/tree/companion-v1.18.0),
-commit [`81dbae592ffad40b4212bc0b37e82b38da08f4bc`](https://github.com/meshcore-dev/MeshCore/commit/81dbae592ffad40b4212bc0b37e82b38da08f4bc).
+This release candidate is **`v1.19.0-cardputer-zero.1`**. Its source is based
+on official MeshCore Companion **v1.19.0**, upstream tag
+[`companion-v1.19.0`](https://github.com/meshcore-dev/MeshCore/tree/companion-v1.19.0),
+commit [`a2921870ce519bc05db29e1a8aa6d717ba19624c`](https://github.com/meshcore-dev/MeshCore/commit/a2921870ce519bc05db29e1a8aa6d717ba19624c).
 The release line consists of this upstream base plus one Cardputer Zero
 integration commit; it does not carry the private development history.
 
@@ -53,14 +53,14 @@ when its matching protocol acknowledgement is received.
 ## Install from GitHub Releases
 
 Download the **Full ARM64** package from the
-[MeshCore for Cardputer Zero v1.18.0-cardputer-zero.1 release](https://github.com/OWNER/meshcore-cardputer-zero/releases/tag/v1.18.0-cardputer-zero.1):
+[(Planned) MeshCore for Cardputer Zero v1.19.0-cardputer-zero.1 release](https://github.com/OWNER/meshcore-cardputer-zero/releases/tag/v1.19.0-cardputer-zero.1):
 
-`meshcore-companion_1.18.0.cardputer.zero.1_arm64.deb`
+`meshcore-companion_1.19.0.cardputer.zero.1_arm64.deb`
 
 Save it in `~/Downloads`. On Cardputer Zero, run this command in Terminal:
 
 ```sh
-sudo apt install "$HOME/Downloads/meshcore-companion_1.18.0.cardputer.zero.1_arm64.deb"
+sudo apt install "$HOME/Downloads/meshcore-companion_1.19.0.cardputer.zero.1_arm64.deb"
 ```
 
 The Full package installs the ARM64 Companion, configures and starts its user
@@ -161,7 +161,7 @@ Clone the project repository and check out the release source. Replace
 ```sh
 git clone https://github.com/OWNER/meshcore-cardputer-zero.git meshcore-cardputer-zero
 cd meshcore-cardputer-zero
-git checkout v1.18.0-cardputer-zero.1
+git checkout v1.19.0-cardputer-zero.1
 ```
 
 Run the host SimRadio and LVGL tests:
@@ -204,11 +204,11 @@ Full archive and build the Debian package with:
 ```sh
 mkdir -p release-assets
 packaging/cardputer-zero/package-release.sh \
-  v1.18.0-cardputer-zero.1 \
+  v1.19.0-cardputer-zero.1 \
   build-release-arm64/meshcore-native-linux-companion-real-radio \
   build-release-arm64/meshcore-linux-lvgl-app release-assets
 packaging/cardputer-zero-deb/build-full-deb.sh \
-  release-assets/meshcore-v1.18.0-cardputer-zero.1-full-linux-aarch64.tar.gz \
+  release-assets/meshcore-v1.19.0-cardputer-zero.1-full-linux-aarch64.tar.gz \
   release-assets
 ```
 
@@ -217,15 +217,15 @@ builder checks that both executables are AArch64. Generate the release
 checksum with:
 
 ```sh
-sha256sum release-assets/meshcore-companion_1.18.0.cardputer.zero.1_arm64.deb \
-  > release-assets/meshcore-companion_1.18.0.cardputer.zero.1_arm64.deb.sha256
+sha256sum release-assets/meshcore-companion_1.19.0.cardputer.zero.1_arm64.deb \
+  > release-assets/meshcore-companion_1.19.0.cardputer.zero.1_arm64.deb.sha256
 ```
 
 Run the disposable Full-package fresh-install and upgrade checks with:
 
 ```sh
 bash tests/test_cardputer_zero_deb_package.sh \
-  release-assets/meshcore-v1.18.0-cardputer-zero.1-full-linux-aarch64.tar.gz
+  release-assets/meshcore-v1.19.0-cardputer-zero.1-full-linux-aarch64.tar.gz
 ```
 
 The archive and Debian package are generated from the checked-out source and
@@ -236,36 +236,46 @@ committed to Git.
 ## Updating to a newer upstream release
 
 The `cardputer-zero` branch is based on an official MeshCore release tag.
-To prepare an update, fetch upstream tags and create a work branch from the
-Cardputer release line, then merge the selected upstream Companion tag:
+Use the upgrade helper to verify and fetch the selected official Companion tag,
+create an isolated upgrade worktree, merge it, run the tests, build both ARM64
+binaries, and produce the Full `.deb`:
 
 ```sh
-git remote add upstream https://github.com/meshcore-dev/MeshCore.git
-git fetch upstream --tags
-git switch -c update/companion-v1.18.1 cardputer-zero
-git merge --no-ff companion-v1.18.1
+export ZIG_EXECUTABLE=/path/to/zig-0.17.1/zig
+export CARDPUTER_SYSROOT=/path/to/cardputer-zero-debian13-arm64-sysroot
+tools/upgrade-upstream.sh companion-v1.19.0
 ```
 
-Resolve conflicts on the update branch. Review changes in the Companion
-protocol, transport interfaces, radio drivers, dependencies, licenses, and
-build scripts. Run the native test suite, build the Full ARM64 package, and
-verify it on Cardputer Zero before merging the update branch back into
-`cardputer-zero`. Tag a validated release as
-`v<upstream-version>-cardputer-zero.<revision>` (for example,
-`v1.18.1-cardputer-zero.1`). Do not publish a tag or package until the
-hardware acceptance checks pass.
+If the merge conflicts, the script leaves the upgrade branch and worktree in
+place and prints their exact paths. Resolve and stage the conflicts, finish the
+merge, and resume the build with:
+
+```sh
+cd /path/printed/by/the/script
+git merge --continue
+/path/to/cardputer-zero/tools/upgrade-upstream.sh companion-v1.19.0 --resume "$PWD"
+```
+
+Review Companion protocol, transport, radio, persistence and dependency changes
+in the resulting merge. Verify the Full package on Cardputer Zero before merging
+the upgrade branch back into `cardputer-zero`. Use
+`v<upstream-version>-cardputer-zero.<revision>` for the validated release tag.
+See [the upgrade workflow](docs/UPSTREAM_UPGRADE_WORKFLOW.md) for all script
+inputs, outputs and resume details. Do not tag or publish before the hardware
+acceptance checks pass.
 
 ## Release verification status
 
 - The native SimRadio/LVGL and package tests cover Companion protocol flow,
   GUI behavior, and fresh/upgrade installer state in disposable test homes.
-- The Full ARM64 package was installed as an upgrade on the development
-  Cardputer Zero. It preserved its identity/configuration files and saved channel/DM
-  history, and left one Companion process running with its service enabled.
-- The AppLaunch entry and icon were installed. Opening the newly installed
-  GUI binary from the physical AppLaunch menu still needs a direct device check.
-- A fresh physical install on a clean Cardputer Zero, reboot checks on a clean
-  image, and the published GitHub release-download flow remain unverified.
+- The v1.18 Full package was previously upgraded on the development Cardputer
+  Zero and its AppLaunch, BLE, channel and private-channel messaging checks passed.
+- The v1.19 Full package passed the disposable fresh-install and upgrade tests,
+  preserving fixture identity/configuration, channels, contacts and GUI history.
+- This v1.19 package has not been installed on hardware. AppLaunch startup,
+  BLE configuration/discovery and LoRa reception still require device checks.
+- A fresh physical install, clean-image reboot checks, and GitHub release
+  download flow remain unverified.
 
 ## Licenses and upstream
 

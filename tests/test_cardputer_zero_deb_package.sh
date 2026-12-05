@@ -8,12 +8,15 @@ if [[ -z "$ARCHIVE" ]]; then
   exit 2
 fi
 TEST_USER="${MESHCORE_TEST_USER:-$(id -un)}"
+RELEASE_TAG="$(sed -n 's/^Release: //p' < <(tar -xOzf "$ARCHIVE" ./RELEASE-MANIFEST.txt))"
+RELEASE_VERSION="${RELEASE_TAG#v}"
+PACKAGE_VERSION="${RELEASE_VERSION//-/.}"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/meshcore-deb-test.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 
 "$ROOT/packaging/cardputer-zero-deb/build-full-deb.sh" "$ARCHIVE" "$TMP/out" >/dev/null
-DEB="$TMP/out/meshcore-companion_1.18.0.cardputer.zero.1_arm64.deb"
-dpkg-deb --field "$DEB" Package Architecture Version | diff -u - <(printf 'Package: meshcore-companion\nArchitecture: arm64\nVersion: 1.18.0.cardputer.zero.1\n')
+DEB="$TMP/out/meshcore-companion_${PACKAGE_VERSION}_arm64.deb"
+dpkg-deb --field "$DEB" Package Architecture Version | diff -u - <(printf 'Package: meshcore-companion\nArchitecture: arm64\nVersion: %s\n' "$PACKAGE_VERSION")
 contents="$(dpkg-deb --contents "$DEB")"
 grep -q 'usr/share/APPLaunch/applications/meshcore-companion.desktop' <<<"$contents"
 grep -q 'usr/share/APPLaunch/share/images/meshcore-companion.png' <<<"$contents"
@@ -84,10 +87,10 @@ printf 'inactive disabled\n' > "$MESHCORE_TEST_SYSTEMD_STATE"
 [[ "$(find "$HOME_TEST/.local/backups/meshcore-companion" -name 'sim_data.tar' | wc -l)" -eq 2 ]]
 [[ "$(find "$HOME_TEST/.local/backups/meshcore-companion" -name 'gui-message-history.tar' | wc -l)" -eq 1 ]]
 
-export MESHCORE_DEB_VERSION=1.18.0-cardputer-zero.2
+export MESHCORE_DEB_VERSION="${RELEASE_VERSION%.*}.2"
 "$STAGE/DEBIAN/postinst" configure
 [[ "$(readlink -f "$HOME_TEST/.local/lib/meshcore-companion/releases/current")" == \
-   "$HOME_TEST/.local/lib/meshcore-companion/releases/1.18.0-cardputer-zero.2" ]]
+   "$HOME_TEST/.local/lib/meshcore-companion/releases/${MESHCORE_DEB_VERSION}" ]]
 [[ "$(cat "$MESHCORE_TEST_SYSTEMD_STATE")" == 'active enabled' ]]
 data_hash_after="$(find "$HOME_TEST/meshcore-native-linux-test/real-radio-ble-rxdiag/sim_data" -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)"
 history_hash_after="$(find "$HOME_TEST/.local/state/meshcore-cardputer" -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)"

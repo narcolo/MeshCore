@@ -2,6 +2,8 @@
 set -euo pipefail
 
 ROOT="$(cd -- "$(dirname -- "$0")/.." && pwd)"
+RELEASE_TAG="${MESHCORE_RELEASE_TAG:-v1.18.0-cardputer-zero.1}"
+RELEASE_VERSION="${RELEASE_TAG#v}"
 TMP="$(mktemp -d /tmp/meshcore-release-profile-test.XXXXXX)"
 trap 'rm -rf "$TMP"' EXIT
 grep -Fq 'tcp_interface.begin(tcp_bind ? tcp_bind : "127.0.0.1"' \
@@ -15,13 +17,13 @@ printf '#!/bin/sh\nexit 0\n' > "$BIN_GUI"
 chmod 0755 "$BIN_COMPANION" "$BIN_GUI"
 
 MESHCORE_SKIP_ARCH_CHECK=1 "$ROOT/packaging/cardputer-zero/package-release.sh" \
-  v1.18.0-cardputer-zero.1 "$BIN_COMPANION" "$BIN_GUI" "$TMP/assets" \
+  "$RELEASE_TAG" "$BIN_COMPANION" "$BIN_GUI" "$TMP/assets" \
   >/dev/null
 COMPANION_ONLY="$TMP/companion-only"
 FULL="$TMP/full"
 mkdir "$COMPANION_ONLY" "$FULL"
-tar -xzf "$TMP/assets/meshcore-v1.18.0-cardputer-zero.1-companion-only-linux-aarch64.tar.gz" -C "$COMPANION_ONLY"
-tar -xzf "$TMP/assets/meshcore-v1.18.0-cardputer-zero.1-full-linux-aarch64.tar.gz" -C "$FULL"
+tar -xzf "$TMP/assets/meshcore-${RELEASE_TAG}-companion-only-linux-aarch64.tar.gz" -C "$COMPANION_ONLY"
+tar -xzf "$TMP/assets/meshcore-${RELEASE_TAG}-full-linux-aarch64.tar.gz" -C "$FULL"
 [[ ! -e "$COMPANION_ONLY/bin/meshcore-linux-lvgl-app" ]]
 [[ -x "$FULL/bin/meshcore-linux-lvgl-app" ]]
 companion_only_sha="$(sha256sum "$COMPANION_ONLY/bin/companion" | cut -d' ' -f1)"
@@ -98,7 +100,7 @@ run_profile_env "$TMP/later-gui"
 RUNTIME="$HOME/meshcore-native-linux-test/real-radio-ble-rxdiag"
 before="$(find "$RUNTIME/sim_data" -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)"
 "$COMPANION_ONLY/packaging/cardputer-zero/release-install.sh" \
-  companion-only v1.18.0-cardputer-zero.1 >/dev/null
+  companion-only "$RELEASE_VERSION" >/dev/null
 [[ "$(sed -n '1p' "$TMP/later-gui/state")" == active ]]
 [[ "$(sed -n '2p' "$TMP/later-gui/state")" == enabled ]]
 [[ ! -e "$MESHCORE_GUI_BIN_DIR/meshcore-linux-lvgl-app" ]]
@@ -116,7 +118,7 @@ make_service_fakes "$TMP/full"
 run_profile_env "$TMP/full"
 RUNTIME="$HOME/meshcore-native-linux-test/real-radio-ble-rxdiag"
 "$FULL/packaging/cardputer-zero/release-install.sh" \
-  full v1.18.0-cardputer-zero.1 >/dev/null
+  full "$RELEASE_VERSION" >/dev/null
 [[ "$(sha256sum "$MESHCORE_RELEASES_DIR/current/companion" | cut -d' ' -f1)" == "$full_sha" ]]
 [[ -x "$MESHCORE_GUI_BIN_DIR/meshcore-linux-lvgl-app" ]]
 [[ "$(sed -n '1p' "$TMP/full/state")" == active ]]

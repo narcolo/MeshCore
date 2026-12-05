@@ -23,7 +23,12 @@ mkdir -p "$ROOT/DEBIAN" "$ROOT/usr/lib/meshcore-companion/packaging/cardputer-ze
   "$ROOT/usr/share/doc/meshcore-companion/licenses" "$ROOT/var/lib/meshcore-companion"
 
 VERSION="$(sed -n 's/^Release: //p' "$WORK/RELEASE-MANIFEST.txt")"
-[[ "$VERSION" == v1.18.0-cardputer-zero.1 ]] || { echo "unexpected release: $VERSION" >&2; exit 1; }
+[[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-cardputer-zero\.[0-9]+$ ]] || {
+  echo "unexpected release: $VERSION" >&2
+  exit 1
+}
+RELEASE_VERSION="${VERSION#v}"
+PACKAGE_VERSION="${RELEASE_VERSION//-/.}"
 COMPANION="$WORK/bin/companion"
 GUI="$WORK/bin/meshcore-linux-lvgl-app"
 readelf -h "$COMPANION" | grep -Eq 'Machine:[[:space:]]+AArch64' || { echo "Companion is not AArch64" >&2; exit 1; }
@@ -50,12 +55,12 @@ find "$ROOT" -type d -exec chmod 0755 {} +
 find "$ROOT/usr/share/doc/meshcore-companion/licenses" -type f -exec chmod 0644 {} +
 install -m 0644 "$WORK/README.md" "$ROOT/usr/share/doc/meshcore-companion/README"
 install -m 0755 "$(dirname "$0")/postinst" "$ROOT/DEBIAN/postinst"
+sed -i "s/@MESHCORE_RELEASE_VERSION@/$RELEASE_VERSION/" "$ROOT/DEBIAN/postinst"
 install -m 0755 "$(dirname "$0")/prerm" "$ROOT/DEBIAN/prerm"
 install -m 0644 "$(dirname "$0")/control" "$ROOT/DEBIAN/control"
 
-PACKAGE_VERSION="${VERSION#v}"
-sed -i "s/^Version: .*/Version: ${PACKAGE_VERSION//-/.}/" "$ROOT/DEBIAN/control"
+sed -i "s/^Version: .*/Version: $PACKAGE_VERSION/" "$ROOT/DEBIAN/control"
 mkdir -p "$OUTPUT"
 dpkg-deb --root-owner-group --build "$ROOT" \
-  "$OUTPUT/meshcore-companion_${PACKAGE_VERSION//-/.}_arm64.deb"
-sha256sum "$OUTPUT/meshcore-companion_${PACKAGE_VERSION//-/.}_arm64.deb"
+  "$OUTPUT/meshcore-companion_${PACKAGE_VERSION}_arm64.deb"
+sha256sum "$OUTPUT/meshcore-companion_${PACKAGE_VERSION}_arm64.deb"
