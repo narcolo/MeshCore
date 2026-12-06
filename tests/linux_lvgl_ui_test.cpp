@@ -846,6 +846,39 @@ int main(int argc, char** argv) {
            nav_ui.contactActionSelection() < nav_ui.contactActionOffset() + 4);
   }
 
+  // Contact navigation keeps the complete 1000-entry Companion list and
+  // returns to the same selected row after opening a Chat conversation.
+  {
+    FakeTransport contact_io;
+    CompanionTools contact_client(contact_io);
+    CompanionUi contact_ui(contact_client, {{0, "Public"}}, out + "/thousand-contacts",
+                           std::vector<uint8_t>(32, 0x5b));
+    std::vector<Contact> all_contacts;
+    for (unsigned i = 0; i < 1000; ++i) {
+      Contact item;
+      item.type = 1;
+      char key[65];
+      std::snprintf(key, sizeof(key), "%064x", i + 1);
+      item.public_key = key;
+      const std::string number = std::to_string(i);
+      item.name = "Peer " + std::string(4 - number.size(), '0') + number;
+      all_contacts.push_back(std::move(item));
+    }
+    contact_ui.setContacts(std::move(all_contacts));
+    assert(contact_ui.contacts().size() == 1000);
+    contact_ui.key(UiKey::Right); // enter Contacts
+    contact_ui.key(UiKey::Up); // wrap to the actual last row
+    assert(contact_ui.selectedContact() == 999 && contact_ui.contactOffset() == 996);
+    assert(contact_ui.contacts()[contact_ui.selectedContact()].name == "Peer 0999");
+    contact_ui.key(UiKey::Enter);
+    assert(contact_ui.screen() == UiScreen::Conversation);
+    contact_ui.key(UiKey::Back);
+    assert(contact_ui.selectedContact() == 999 && contact_ui.contactOffset() == 996);
+    contact_ui.key(UiKey::Down);
+    assert(contact_ui.selectedContact() == 0 && contact_ui.contactOffset() == 0);
+    assert(contact_ui.contacts()[contact_ui.selectedContact()].name == "Peer 0000");
+  }
+
   // Contacts order by the newer Companion-local contact update or incoming
   // DM receive time. Live updates preserve the selected full-key identity,
   // and ordering is reconstructed from the Companion record and DM snapshot.

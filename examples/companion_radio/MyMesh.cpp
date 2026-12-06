@@ -1057,7 +1057,15 @@ void MyMesh::handleCmdFrame(size_t len) {
     int i = 0;
     out_frame[i++] = RESP_CODE_DEVICE_INFO;
     out_frame[i++] = FIRMWARE_VER_CODE;
+#if defined(MESHCORE_LINUX_DYNAMIC_CONTACTS)
+    // This legacy DeviceInfo field is one byte and reports half the contact
+    // capacity. Saturate it instead of allowing an unbounded Linux list to
+    // wrap modulo 256; the authoritative list count is CMD_GET_CONTACTS's
+    // uint32 count.
+    out_frame[i++] = 0xFF;
+#else
     out_frame[i++] = MAX_CONTACTS / 2;   // v3+
+#endif
     out_frame[i++] = MAX_GROUP_CHANNELS; // v3+
     memcpy(&out_frame[i], &_prefs.ble_pin, 4);
     i += 4;

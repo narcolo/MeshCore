@@ -4,6 +4,10 @@
 #include <Mesh.h>
 #include <helpers/AdvertDataHelpers.h>
 #include <helpers/TxtDataHelpers.h>
+#if defined(MESHCORE_LINUX_DYNAMIC_CONTACTS)
+  #include <deque>
+  #include <vector>
+#endif
 
 #define MAX_TEXT_LEN    (10*CIPHER_BLOCK_SIZE)  // must be LESS than (MAX_PACKET_PAYLOAD - 4 - CIPHER_MAC_SIZE - 1)
 
@@ -35,7 +39,11 @@ public:
 };
 
 #ifndef MAX_CONTACTS
+#if defined(MESHCORE_LINUX_DYNAMIC_CONTACTS)
+  #define MAX_CONTACTS  0
+#else
   #define MAX_CONTACTS  32
+#endif
 #endif
 
 #define MAX_ANON_CONTACTS  8
@@ -60,10 +68,20 @@ struct ConnectionInfo {
 class BaseChatMesh : public mesh::Mesh {
 
   friend class ContactsIterator;
+  friend class MyMeshContactCapacityTestAccess;
 
+#if defined(MESHCORE_LINUX_DYNAMIC_CONTACTS)
+  // deque preserves addresses retained by pending direct-message ACK entries.
+  std::deque<ContactInfo> contacts;
+#else
   ContactInfo contacts[MAX_CONTACTS+MAX_ANON_CONTACTS];
+#endif
   int num_contacts;
+#if defined(MESHCORE_LINUX_DYNAMIC_CONTACTS)
+  std::vector<int> sort_array;
+#else
   int sort_array[MAX_CONTACTS+MAX_ANON_CONTACTS];
+#endif
   int matching_peer_indexes[MAX_SEARCH_RESULTS];
   unsigned long txt_send_timeout;
 #ifdef MAX_GROUP_CHANNELS
@@ -95,7 +113,17 @@ protected:
   void bootstrapRTCfromContacts();
 
   void resetContacts() {
+#if defined(MESHCORE_LINUX_DYNAMIC_CONTACTS)
+    // Keep existing deque nodes allocated so any pending ACK contact pointers
+    // remain valid across a Companion identity reload, as they do with the
+    // embedded fixed array. Entries beyond num_contacts are not visible.
+    if (contacts.size() < MAX_ANON_CONTACTS) contacts.resize(MAX_ANON_CONTACTS);
+    for (size_t i = 0; i < MAX_ANON_CONTACTS; ++i)
+      memset(&contacts[i], 0, sizeof(ContactInfo));
+    sort_array.clear();
+#else
     memset(contacts, 0, sizeof(contacts[0])*MAX_ANON_CONTACTS);   // set all to have type = ADV_TYPE_NONE(0)
+#endif
     num_contacts = MAX_ANON_CONTACTS;  // seed the first contacts for anon requests
   }
   void populateContactFromAdvert(ContactInfo& ci, const mesh::Identity& id, const AdvertDataParser& parser, uint32_t timestamp);

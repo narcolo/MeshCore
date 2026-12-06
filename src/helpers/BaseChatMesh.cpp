@@ -86,6 +86,20 @@ ContactInfo* BaseChatMesh::allocateContactSlot(bool transient_only) {
       return &contacts[oldest_idx];
     }
   } else {
+#if defined(MESHCORE_LINUX_DYNAMIC_CONTACTS)
+    // The Linux Companion stores contacts on disk and does not have the
+    // embedded-RAM limit. Append without ever evicting a saved contact.
+    ContactInfo* slot;
+    if (static_cast<size_t>(num_contacts) < contacts.size()) {
+      slot = &contacts[static_cast<size_t>(num_contacts)];
+    } else {
+      contacts.emplace_back();
+      slot = &contacts.back();
+    }
+    memset(slot, 0, sizeof(*slot));
+    ++num_contacts;
+    return slot;
+#else
     if (num_contacts < MAX_ANON_CONTACTS+MAX_CONTACTS) {
       return &contacts[num_contacts++];
     } else if (shouldOverwriteWhenFull()) {
@@ -102,6 +116,7 @@ ContactInfo* BaseChatMesh::allocateContactSlot(bool transient_only) {
         return &contacts[oldest_idx];
       }
     }
+#endif
   }
   return NULL; // no space, no overwrite or all contacts are all favourites
 }
@@ -852,22 +867,39 @@ void BaseChatMesh::resetPathTo(ContactInfo& recipient) {
   recipient.out_path_len = OUT_PATH_UNKNOWN;
 }
 
+#if defined(MESHCORE_LINUX_DYNAMIC_CONTACTS)
+static std::deque<ContactInfo>* table;  // pass via global :-(
+#else
 static ContactInfo* table;  // pass via global :-(
+#endif
 
 static int cmp_adv_timestamp(const void *a, const void *b) {
   int a_idx = *((int *)a);
   int b_idx = *((int *)b);
+#if defined(MESHCORE_LINUX_DYNAMIC_CONTACTS)
+  if ((*table)[b_idx].last_advert_timestamp > (*table)[a_idx].last_advert_timestamp) return 1;
+  if ((*table)[b_idx].last_advert_timestamp < (*table)[a_idx].last_advert_timestamp) return -1;
+#else
   if (table[b_idx].last_advert_timestamp > table[a_idx].last_advert_timestamp) return 1;
   if (table[b_idx].last_advert_timestamp < table[a_idx].last_advert_timestamp) return -1;
+#endif
   return 0;
 }
 
 void BaseChatMesh::scanRecentContacts(int last_n, ContactVisitor* visitor) {
+#if defined(MESHCORE_LINUX_DYNAMIC_CONTACTS)
+  sort_array.resize(num_contacts);
+#endif
   for (int i = 0; i < num_contacts; i++) {  // sort the INDEXES into contacts[]
     sort_array[i] = i;
   }
+#if defined(MESHCORE_LINUX_DYNAMIC_CONTACTS)
+  table = &contacts; // pass via global *sigh* :-(
+  qsort(sort_array.data(), num_contacts, sizeof(sort_array[0]), cmp_adv_timestamp);
+#else
   table = contacts; // pass via global *sigh* :-(
   qsort(sort_array, num_contacts, sizeof(sort_array[0]), cmp_adv_timestamp);
+#endif
 
   if (last_n == 0) {
     last_n = num_contacts;   // scan ALL

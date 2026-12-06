@@ -98,6 +98,17 @@ public:
     if (_fp) { fclose(_fp); _fp = nullptr; }
     if (_dir) { closedir(_dir); _dir = nullptr; }
   }
+
+  bool sync() {
+    return _fp && fflush(_fp) == 0 && fsync(fileno(_fp)) == 0;
+  }
+
+  bool closeChecked() {
+    bool ok = true;
+    if (_fp) { ok = fclose(_fp) == 0; _fp = nullptr; }
+    if (_dir) { ok = closedir(_dir) == 0 && ok; _dir = nullptr; }
+    return ok;
+  }
 };
 
 typedef SimFile File;

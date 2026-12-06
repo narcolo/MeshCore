@@ -55,7 +55,9 @@
 #endif
 
 #ifndef MAX_CONTACTS
+#if !defined(MESHCORE_LINUX_DYNAMIC_CONTACTS)
 #define MAX_CONTACTS 100
+#endif
 #endif
 
 #ifndef OFFLINE_QUEUE_SIZE
@@ -201,6 +203,7 @@ public:
 
 private:
   friend class MyMeshIncomingQueueTestAccess;
+  friend class MyMeshContactCapacityTestAccess;
   void writeOKFrame();
   void writeErrFrame(uint8_t err_code);
   void writeDisabledFrame();

@@ -290,19 +290,25 @@ File file = openRead(_getContactsChannelsFS(), "/contacts3");
     }
 }
 
-void DataStore::saveContacts(DataStoreHost* host, bool (*filter)(const ContactInfo& c)) {
-  File file = openWrite(_getContactsChannelsFS(), "/contacts3");
-  if (file) {
+bool DataStore::saveContacts(DataStoreHost* host, bool (*filter)(const ContactInfo& c)) {
+#if defined(SIM_PLATFORM)
+  const char* filename = "/contacts3.tmp";
+#else
+  const char* filename = "/contacts3";
+#endif
+  File file = openWrite(_getContactsChannelsFS(), filename);
+  bool success = static_cast<bool>(file);
+  if (success) {
     uint32_t idx = 0;
     ContactInfo c;
     uint8_t unused = 0;
 
-    while (host->getContactForSave(idx, c)) {
+    while (success && host->getContactForSave(idx, c)) {
       if (filter && !filter(c)) {
         idx++;  // advance to next contact
         continue;
       }
-      bool success = (file.write(c.id.pub_key, 32) == 32);
+      success = (file.write(c.id.pub_key, 32) == 32);
       success = success && (file.write((uint8_t *)&c.name, 32) == 32);
       success = success && (file.write(&c.type, 1) == 1);
       success = success && (file.write(&c.flags, 1) == 1);
@@ -315,12 +321,20 @@ void DataStore::saveContacts(DataStoreHost* host, bool (*filter)(const ContactIn
       success = success && (file.write((uint8_t *)&c.gps_lat, 4) == 4);
       success = success && (file.write((uint8_t *)&c.gps_lon, 4) == 4);
 
-      if (!success) break; // write failed
-
       idx++;  // advance to next contact
     }
+#if defined(SIM_PLATFORM)
+    success = file.sync() && success;
+    success = file.closeChecked() && success;
+#else
     file.close();
+#endif
   }
+#if defined(SIM_PLATFORM)
+  if (success) success = _getContactsChannelsFS()->rename(filename, "/contacts3");
+  if (!success) _getContactsChannelsFS()->remove(filename);
+#endif
+  return success;
 }
 
 void DataStore::loadChannels(DataStoreHost* host) {

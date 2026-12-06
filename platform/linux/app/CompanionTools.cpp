@@ -257,17 +257,36 @@ bool CompanionTools::getContacts(std::vector<Contact>& contacts, std::string& er
     return false;
   }
   const uint32_t count = readU32(&frame[1]);
-  if (count > 100000) { error = "invalid contact count from Companion"; return false; }
-  const uint64_t deadline = monotonicMillis() + timeout_ms;
+  if (static_cast<uint64_t>(count) > contacts.max_size()) {
+    error = "contact count cannot be represented on this platform";
+    return false;
+  }
+  const uint64_t timeout_interval = static_cast<uint64_t>(std::max(1, timeout_ms));
+  uint64_t deadline = monotonicMillis() + timeout_interval;
   while (contacts.size() < count) {
     int left = static_cast<int>(deadline > monotonicMillis() ? deadline - monotonicMillis() : 0);
     if (!left || !waitFrame(frame, left, error)) return false;
-    if (!frame.empty() && frame[0] == kRespContactsEnd) return true;
+    // BLE/TCP push events share the stream with the contact response. observe()
+    // has already retained them; do not mistake an interleaved event for a
+    // contact record or let it extend the response's inactivity deadline.
+    if (!frame.empty() &&
+        (frame[0] == kPushMessageWaiting || eventType(frame[0]) != EventType::Other))
+      continue;
+    if (!frame.empty() && frame[0] == kRespContactsEnd) {
+      error = "Companion ended contact enumeration before the advertised count";
+      return false;
+    }
     Contact contact;
     if (decodeContact(frame, contact)) contacts.push_back(std::move(contact));
-    else if (!frame.empty() && frame[0] == kRespError) { error = "Companion rejected contact enumeration"; return false; }
+    else {
+      error = !frame.empty() && frame[0] == kRespError
+          ? "Companion rejected contact enumeration" : "malformed contact response";
+      return false;
+    }
+    deadline = monotonicMillis() + timeout_interval; // each contact extends the sync deadline
   }
-  if (!waitResponse(kRespContactsEnd, frame, std::max(1, static_cast<int>(deadline - monotonicMillis())), error)) return false;
+  int left = static_cast<int>(deadline > monotonicMillis() ? deadline - monotonicMillis() : 0);
+  if (!left || !waitResponse(kRespContactsEnd, frame, left, error)) return false;
   return true;
 }
 

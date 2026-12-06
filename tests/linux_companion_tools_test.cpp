@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <cassert>
+#include <chrono>
 #include <deque>
 #include <functional>
+#include <thread>
 
 using namespace meshcore_linux;
 
@@ -12,12 +14,15 @@ class FakeTransport final : public FrameTransport {
   std::deque<std::vector<uint8_t>> incoming;
   std::vector<std::vector<uint8_t>> outgoing;
   std::function<void(const std::vector<uint8_t>&)> on_send;
+  int receive_delay_ms = 0;
   bool send(const uint8_t* data, size_t size) override {
     outgoing.emplace_back(data, data + size);
     if (on_send) on_send(outgoing.back());
     return true;
   }
   bool receive(std::vector<uint8_t>& frame, int) override {
+    if (receive_delay_ms > 0)
+      std::this_thread::sleep_for(std::chrono::milliseconds(receive_delay_ms));
     if (incoming.empty()) return false;
     frame = std::move(incoming.front()); incoming.pop_front(); return true;
   }
@@ -110,6 +115,40 @@ int main() {
     assert(contacts[0].type == 1 && contacts[0].path == std::vector<uint8_t>({0xaa, 0xbb}));
     assert(contacts[0].last_advert_timestamp == 0x12345678);
     assert(contacts[0].lastmod_timestamp == 0x87654321);
+  }
+
+  // Full uint32 contact enumeration is accepted and completed at 1000 rows;
+  // progress frames keep extending the inactivity deadline rather than
+  // imposing a fixed total transfer duration.
+  {
+    FakeTransport io; CompanionTools app(io); std::string error;
+    constexpr uint32_t count = 1000;
+    io.receive_delay_ms = 1; // total transfer outlasts the per-frame timeout
+    io.on_send = [&](const std::vector<uint8_t>& command) {
+      assert(command == std::vector<uint8_t>{4});
+      io.incoming.push_back({2, static_cast<uint8_t>(count),
+                             static_cast<uint8_t>(count >> 8),
+                             static_cast<uint8_t>(count >> 16),
+                             static_cast<uint8_t>(count >> 24)});
+      for (uint32_t i = 0; i < count; ++i) {
+        if (i == count / 2) io.incoming.push_back({0x83}); // interleaved PUSH_CODE_MSG_WAITING
+        auto item = sampleContact();
+        for (size_t byte = 0; byte < 32; ++byte)
+          item[1 + byte] = static_cast<uint8_t>(i + byte * 17 + 1);
+        const std::string name = "Peer " + std::to_string(i);
+        std::fill(item.begin() + 100, item.begin() + 132, 0);
+        std::copy(name.begin(), name.end(), item.begin() + 100);
+        io.incoming.push_back(std::move(item));
+      }
+      io.incoming.push_back({4, 0, 0, 0, 0});
+    };
+    std::vector<Contact> contacts;
+    assert(app.getContacts(contacts, error, 20));
+    assert(contacts.size() == count);
+    assert(contacts.front().name == "Peer 0" && contacts.back().name == "Peer 999");
+    assert(contacts.front().public_key != contacts.back().public_key);
+    Event event;
+    assert(app.nextEvent(event, 0) && event.type == EventType::MessageWaiting);
   }
 
   // Event decode, pending contact lifetime, and official manual-add command.

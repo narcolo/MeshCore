@@ -117,8 +117,8 @@ set(MC_CORE_COMMON_INCLUDES
 
 set(MC_CORE_COMMON_DEFINES
   SIM_PLATFORM
+  MESHCORE_LINUX_DYNAMIC_CONTACTS=1
   MESH_DEBUG=0
-  MAX_CONTACTS=100
   MAX_GROUP_CHANNELS=8
   ENV_INCLUDE_GPS=1
   UI_SENSORS_PAGE=1
@@ -378,6 +378,18 @@ if(MESHCORE_LINUX_TCP_TESTS)
     ${MC}/platform/linux/audio/ChisperC7.cpp)
   target_include_directories(linux-notification-chime-preview PRIVATE ${MC})
   if(NOT MESHCORE_NATIVE_LINUX_REAL_RADIO)
+    add_executable(linux-contact-capacity-test
+      ${MC}/tests/linux_contact_capacity_test.cpp)
+    target_include_directories(linux-contact-capacity-test PRIVATE
+      ${MC}/platform/linux/arduino_shim
+      ${MC}/platform/linux/sim_reused
+      ${MC}/examples/companion_radio
+      ${MC}/src)
+    target_compile_options(linux-contact-capacity-test PRIVATE
+      -funsigned-char
+      $<$<COMPILE_LANGUAGE:CXX>:-include;${MC}/platform/linux/arduino_shim/Arduino.h>)
+    target_link_libraries(linux-contact-capacity-test PRIVATE mc_core)
+    add_test(NAME linux-contact-capacity COMMAND linux-contact-capacity-test)
     add_executable(linux-companion-message-queue-test
       ${MC}/tests/linux_companion_message_queue_test.cpp)
     target_include_directories(linux-companion-message-queue-test PRIVATE
