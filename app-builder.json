@@ -5,8 +5,8 @@
   "bin_name": "meshcore-companion-gui",
   "description": "Full MeshCore Companion radio service and keyboard-driven LVGL app for M5 CardputerZero.",
   "store": {
-    "summary": "MeshCore radio Companion and keyboard-first messaging app for CardputerZero.",
-    "description": "Full package for M5 CardputerZero with CAP LoRa-1262. Installs the MeshCore Linux Companion as a background system service and the keyboard-driven LVGL app in AppLaunch. Includes channel and direct messaging, persistent local history, contact management, repeater tools, and BLE access from the official MeshCore mobile app. First-time radio settings are configured over BLE. Requires a CAP LoRa-1262 module and antenna. See the project README for setup, licenses, and support.",
+    "summary": "MeshCore messaging with a background Companion that starts at boot",
+    "description": "MeshCore Companion runs in the background, even when the GUI is closed. The Full package installs the Companion service and the MeshCore interface. It starts Companion after installation and enables it at boot. Open MeshCore from AppLaunch to read and send messages.\n\nUse channels and direct messages, view saved conversations, and manage contacts. In Setup, you can start or stop Companion and separately choose whether it starts at boot.\n\nRequires a Cardputer Zero with a CAP LoRa-1262. For first-time radio setup, connect the official MeshCore mobile app to Companion over Bluetooth and configure it for your local mesh.\n\nThis is an independent Linux port based on the upstream MeshCore Companion. For setup instructions and bug reports, see the project’s GitHub repository.",
     "categories": ["Radio & Comms", "Hardware & IoT"],
     "screenshots": [
       "docs/screenshots/release/channels-320x170.png",
@@ -17,7 +17,7 @@
     "license": "MIT",
     "source_repo": "https://github.com/narcolo/meshcore-cardputer-zero",
     "author": {"github": "narcolo", "display_name": "Aleksei Rads"},
-    "share_code": "MCZ6",
+    "share_code": "MCZP",
     "permissions": {
       "camera": false,
       "microphone": false,
