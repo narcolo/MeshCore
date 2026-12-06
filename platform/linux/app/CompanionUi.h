@@ -110,6 +110,7 @@ class CompanionUi {
   size_t contactOffset() const { return contact_offset_; }
   const std::vector<Contact>& contacts() const { return contacts_; }
   size_t messageOffset() const { return message_offset_; }
+  const std::string& statusForTest() const { return status_; }
   size_t selectedMessage() const { return selected_message_; }
   bool messageDetailOpen() const { return message_detail_open_; }
   bool detailHintVisible() const { return detail_hint_visible_; }
@@ -132,6 +133,7 @@ class CompanionUi {
   const std::string& draft() const { return draft_; }
   const std::string& status() const { return status_; }
   const std::vector<UiMessage>& messages() const;
+  size_t messagePageLoadsForTest() const { return message_page_loads_; }
   void showComposerForTest();
   void setServiceState(const std::string& state, bool running, bool autostart,
                        bool operation_busy, bool controls_busy = false);
@@ -229,6 +231,10 @@ class CompanionUi {
   void loadPersistentChannels(bool preserve_session = false);
   void persistChannel(uint8_t channel_index);
   void persistDirect(const std::string& public_key);
+  size_t messageCount() const;
+  const UiMessage& messageAt(size_t index) const;
+  void invalidateMessagePage();
+  bool ensureDirectHistory(const std::string& public_key);
   void refreshDirectDeliveryStates();
   void setFocus(bool composer);
   size_t visibleMessageRows() const;
@@ -250,13 +256,24 @@ class CompanionUi {
   uint8_t channel_slot_count_ = 8;
   std::vector<Contact> contacts_;
   std::vector<RepeaterDiscoveryReply> repeater_discovery_results_;
+  bool repeater_discovery_truncated_ = false;
   std::map<uint8_t, std::vector<UiMessage>> history_;
   std::map<uint8_t, size_t> unread_;
   std::map<std::string, std::vector<UiMessage>> direct_history_;
+  std::map<uint8_t, ChannelHistoryIndex> channel_history_indexes_;
+  std::map<std::string, DirectMessageHistoryIndex> direct_history_indexes_;
+  std::map<uint64_t, std::pair<std::string, size_t>> direct_diagnostic_locations_;
   std::map<std::string, size_t> direct_unread_;
   std::map<std::string, std::string> session_drafts_;
+  std::map<std::string, std::string> preserved_snapshot_drafts_;
   std::map<uint8_t, std::string> channel_config_keys_;
   std::map<uint8_t, std::string> loaded_history_keys_;
+  mutable std::vector<UiMessage> message_page_cache_;
+  mutable std::vector<UiMessage> messages_test_cache_;
+  mutable std::string message_page_key_;
+  mutable size_t message_page_start_ = 0;
+  mutable uint64_t message_page_loads_ = 0;
+  uint64_t seen_event_overflow_count_ = 0;
   lv_display_t* display_ = nullptr;
   lv_obj_t* root_ = nullptr;
   lv_obj_t* content_ = nullptr;
@@ -390,7 +407,7 @@ class CompanionUi {
   std::string direct_contact_key_;
   std::vector<uint8_t> companion_public_key_;
   std::string local_node_name_;
-  std::string status_ = "TCP companion";
+  mutable std::string status_ = "TCP companion";
   bool companion_ready_ = false;
   std::function<void(const char*)> incoming_message_activity_;
   uint32_t display_sleep_timeout_seconds_ = DisplaySleepControl::kDefaultTimeoutSeconds;

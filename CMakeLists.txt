@@ -406,6 +406,7 @@ if(MESHCORE_LINUX_TCP_TESTS)
   add_executable(linux-channel-history-store-process-test
     ${MC}/tests/linux_channel_history_store_process_test.cpp
     ${MC}/platform/linux/app/ChannelHistoryStore.cpp
+    ${MC}/platform/linux/app/DirectMessageHistoryStore.cpp
     ${MC}/platform/linux/thirdparty/crypto/Crypto.cpp
     ${MC}/platform/linux/thirdparty/crypto/Hash.cpp
     ${MC}/platform/linux/thirdparty/crypto/SHA256.cpp)

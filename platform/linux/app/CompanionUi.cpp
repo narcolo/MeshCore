@@ -18,6 +18,7 @@
 #include <sys/time.h>
 #include <unistd.h>
 #include <sys/random.h>
+#include <tuple>
 
 namespace meshcore_linux {
 namespace {
@@ -105,6 +106,10 @@ bool randomChannelSecret(std::vector<uint8_t>& secret) {
     else { secret.clear(); return false; }
   }
   return true;
+}
+
+auto channelMessageKey(const UiMessage& message) {
+  return std::make_tuple(message.timestamp, message.outgoing, message.text);
 }
 
 bool isHexDigit(uint32_t codepoint) {
@@ -471,15 +476,105 @@ CompanionUi::~CompanionUi() {
 }
 
 const std::vector<UiMessage>& CompanionUi::messages() const {
-  static const std::vector<UiMessage> empty;
+  messages_test_cache_.clear();
+  std::string error;
   if (direct_conversation_) {
-    auto found = direct_history_.find(direct_contact_key_);
-    return found == direct_history_.end() ? empty : found->second;
+    auto found = direct_history_indexes_.find(direct_contact_key_);
+    if (found != direct_history_indexes_.end()) {
+      std::vector<StoredDirectMessage> stored;
+      if (direct_history_store_.loadPage(found->second, 0, found->second.record_offsets.size(), stored, error)) {
+        auto contact = std::find_if(contacts_.begin(), contacts_.end(), [&](const Contact& c) { return c.public_key == direct_contact_key_; });
+        const std::string sender = contact == contacts_.end() ? tr("contact.unnamed") : contact->name;
+        for (auto& m : stored) messages_test_cache_.push_back({std::move(m.text), std::move(m.state), m.outgoing ? "You" : sender, m.outgoing, m.sender_timestamp, m.path_len, m.received_timestamp, 0});
+      }
+      auto pending = direct_history_.find(direct_contact_key_);
+      if (pending != direct_history_.end()) messages_test_cache_.insert(messages_test_cache_.end(), pending->second.begin(), pending->second.end());
+      return messages_test_cache_;
+    }
+    auto pending = direct_history_.find(direct_contact_key_);
+    return pending == direct_history_.end() ? messages_test_cache_ : pending->second;
   }
-  if (selected_channel_ >= channels_.size()) return empty;
-  auto found = history_.find(channels_[selected_channel_].index);
-  return found == history_.end() ? empty : found->second;
+  if (selected_channel_ >= channels_.size()) return messages_test_cache_;
+  const uint8_t slot = channels_[selected_channel_].index;
+  auto found = channel_history_indexes_.find(slot);
+  if (found != channel_history_indexes_.end()) {
+    std::vector<StoredUiMessage> stored;
+    if (history_store_.loadPage(found->second, 0, found->second.record_offsets.size(), stored, error))
+      for (auto& m : stored) messages_test_cache_.push_back({std::move(m.text), std::move(m.state), m.outgoing ? "You" : "Channel", m.outgoing, m.timestamp});
+    auto pending = history_.find(slot);
+    if (pending != history_.end()) messages_test_cache_.insert(messages_test_cache_.end(), pending->second.begin(), pending->second.end());
+    return messages_test_cache_;
+  }
+  auto pending = history_.find(slot);
+  return pending == history_.end() ? messages_test_cache_ : pending->second;
 }
+
+size_t CompanionUi::messageCount() const {
+  if (direct_conversation_) { auto it=direct_history_indexes_.find(direct_contact_key_);if(it!=direct_history_indexes_.end()){auto p=direct_history_.find(direct_contact_key_);return it->second.record_offsets.size()+(p==direct_history_.end()?0:p->second.size());}auto p=direct_history_.find(direct_contact_key_);return p==direct_history_.end()?0:p->second.size(); }
+  if(selected_channel_>=channels_.size())return 0;const uint8_t slot=channels_[selected_channel_].index;auto it=channel_history_indexes_.find(slot);if(it!=channel_history_indexes_.end()){auto p=history_.find(slot);return it->second.record_offsets.size()+(p==history_.end()?0:p->second.size());}auto p=history_.find(slot);return p==history_.end()?0:p->second.size();
+}
+
+const UiMessage& CompanionUi::messageAt(size_t message_index) const {
+  static const UiMessage empty{};
+  std::string conversation_key;
+  size_t persisted_count = 0;
+  const std::vector<UiMessage>* pending = nullptr;
+  if (direct_conversation_) {
+    conversation_key = "dm:" + direct_contact_key_;
+    auto index = direct_history_indexes_.find(direct_contact_key_);
+    if (index != direct_history_indexes_.end()) persisted_count = index->second.record_offsets.size();
+    auto p = direct_history_.find(direct_contact_key_);
+    if (p != direct_history_.end()) pending = &p->second;
+  } else if (selected_channel_ < channels_.size()) {
+    const uint8_t slot = channels_[selected_channel_].index;
+    auto config = channel_config_keys_.find(slot);
+    if (config != channel_config_keys_.end()) conversation_key = "ch:" + std::to_string(slot) + ":" + config->second;
+    auto index = channel_history_indexes_.find(slot);
+    if (index != channel_history_indexes_.end()) persisted_count = index->second.record_offsets.size();
+    auto p = history_.find(slot);
+    if (p != history_.end()) pending = &p->second;
+  }
+  if (conversation_key.empty() || message_index >= messageCount()) return empty;
+  constexpr size_t page_size = 16;
+  const size_t page_start = (message_index / page_size) * page_size;
+  if (message_page_key_ != conversation_key || page_start != message_page_start_) {
+    message_page_start_ = page_start;
+    message_page_cache_.clear();
+    std::string error;
+    if (direct_conversation_) {
+      auto index = direct_history_indexes_.find(direct_contact_key_);
+      if (index != direct_history_indexes_.end() && page_start < persisted_count) {
+        std::vector<StoredDirectMessage> page;
+        const size_t take = std::min(page_size, persisted_count - page_start);
+        if (direct_history_store_.loadPage(index->second, page_start, take, page, error)) {
+          auto contact = std::find_if(contacts_.begin(), contacts_.end(), [&](const Contact& c) { return c.public_key == direct_contact_key_; });
+          const std::string sender = contact == contacts_.end() ? tr("contact.unnamed") : contact->name;
+          for (auto& m : page) message_page_cache_.push_back({std::move(m.text), std::move(m.state), m.outgoing ? "You" : sender, m.outgoing, m.sender_timestamp, m.path_len, m.received_timestamp, 0});
+        } else status_ = "History unavailable: " + error;
+      }
+    } else {
+      auto index = channel_history_indexes_.find(channels_[selected_channel_].index);
+      if (index != channel_history_indexes_.end() && page_start < persisted_count) {
+        std::vector<StoredUiMessage> page;
+        const size_t take = std::min(page_size, persisted_count - page_start);
+        if (history_store_.loadPage(index->second, page_start, take, page, error))
+          for (auto& m : page) message_page_cache_.push_back({std::move(m.text), std::move(m.state), m.outgoing ? "You" : "Channel", m.outgoing, m.timestamp});
+        else status_ = "History unavailable: " + error;
+      }
+    }
+    if (pending && page_start + page_size > persisted_count) {
+      const size_t begin = page_start > persisted_count ? page_start - persisted_count : 0;
+      for (size_t i = begin; i < pending->size() && message_page_cache_.size() < page_size; ++i)
+        message_page_cache_.push_back((*pending)[i]);
+    }
+    message_page_key_ = conversation_key;
+    ++message_page_loads_;
+  }
+  const size_t local = message_index - message_page_start_;
+  return local < message_page_cache_.size() ? message_page_cache_[local] : empty;
+}
+
+void CompanionUi::invalidateMessagePage(){message_page_key_.clear();message_page_cache_.clear();message_page_start_=0;}
 
 void CompanionUi::setConnectionError(const std::string& error) {
   const size_t detail = error.rfind(": ");
@@ -494,6 +589,7 @@ void CompanionUi::setChannels(std::vector<Channel> channels) {
   const std::string old_config = selected_channel_ < channels_.size()
       ? channel_config_keys_[channels_[selected_channel_].index] : std::string();
   channels_ = std::move(channels);
+  invalidateMessagePage();
   if (channels_.empty()) selected_channel_ = 0;
   else {
     auto old_slot = std::find_if(channels_.begin(), channels_.end(), [&](const Channel& channel) {
@@ -510,9 +606,9 @@ void CompanionUi::setChannels(std::vector<Channel> channels) {
     if (!old_config.empty() && old_config != new_config) {
       const auto saved_draft = session_drafts_.find(currentDraftKey());
       draft_ = saved_draft == session_drafts_.end() ? std::string() : saved_draft->second;
-      selected_message_ = messages().empty() ? 0 : messages().size() - 1;
-      message_offset_ = messages().size() > visibleMessageRows()
-          ? messages().size() - visibleMessageRows() : 0;
+      selected_message_ = messageCount() == 0 ? 0 : messageCount() - 1;
+      message_offset_ = messageCount() > visibleMessageRows()
+          ? messageCount() - visibleMessageRows() : 0;
       message_detail_open_ = false;
     }
   }
@@ -527,16 +623,12 @@ void CompanionUi::setContacts(std::vector<Contact> contacts) {
     if (contact.type != 1) continue;
     std::vector<uint8_t> remote;
     if (!parseHex(contact.public_key, remote) || remote.size() != 32) continue;
-    std::vector<StoredDirectMessage> stored;
-    uint32_t unread = 0;
+    DirectMessageHistoryIndex index;
     std::string error;
-    if (!direct_history_store_.load(companion_public_key_, remote, stored, unread, error)) continue;
-    auto& log = direct_history_[contact.public_key];
-    if (!log.empty()) continue;
-    for (auto& item : stored)
-      log.push_back({std::move(item.text), std::move(item.state), item.outgoing ? "You" : contact.name,
-                     item.outgoing, item.sender_timestamp, item.path_len, item.received_timestamp, 0});
-    direct_unread_[contact.public_key] = unread;
+    if (!direct_history_store_.openPaged(companion_public_key_, remote, index, error, false)) continue;
+    if (!index.file_exists) continue;
+    direct_unread_[contact.public_key] = index.unread;
+    direct_history_indexes_[contact.public_key] = std::move(index);
   }
   sortContactsByActivity(selected_key, false);
   if (screen_ != UiScreen::Service && screen_ != UiScreen::LanguageSettings) render();
@@ -544,13 +636,8 @@ void CompanionUi::setContacts(std::vector<Contact> contacts) {
 
 uint32_t CompanionUi::contactActivityTimestamp(const Contact& contact) const {
   uint32_t latest = contact.lastmod_timestamp;
-  const auto found = direct_history_.find(contact.public_key);
-  if (found != direct_history_.end()) {
-    for (const auto& message : found->second) {
-      if (!message.outgoing && message.received_timestamp > latest)
-        latest = message.received_timestamp;
-    }
-  }
+  const auto found = direct_history_indexes_.find(contact.public_key);
+  if(found!=direct_history_indexes_.end())for(uint32_t received:found->second.incoming_received_timestamps)latest=std::max(latest,received);
   return latest;
 }
 
@@ -619,11 +706,14 @@ bool CompanionUi::setCompanionPublicKey(const std::vector<uint8_t>& public_key) 
     history_.clear();
     unread_.clear();
     direct_history_.clear();
+    channel_history_indexes_.clear();
+    direct_history_indexes_.clear();
     direct_unread_.clear();
     session_drafts_.clear();
     loaded_history_keys_.clear();
     draft_.clear();
   }
+  invalidateMessagePage();
   companion_public_key_ = public_key;
   loadPersistentChannels(preserve_session);
   if (screen_ != UiScreen::Service) render();
@@ -660,8 +750,8 @@ size_t CompanionUi::messagePayloadBytesOver() const {
 }
 
 bool CompanionUi::messageMentionsLocalName(size_t index) const {
-  if (direct_conversation_ || local_node_name_.empty() || index >= messages().size()) return false;
-  const UiMessage& message = messages()[index];
+  if (direct_conversation_ || local_node_name_.empty() || index >= messageCount()) return false;
+  const UiMessage& message = messageAt(index);
   if (message.outgoing) return false;
   const auto parts = messageDisplayParts(message, false);
   for (const auto& part : parseChannelMentions(parts.second))
@@ -673,7 +763,7 @@ void CompanionUi::setStatus(const std::string& status) {
   if (status_ == status) return;
   status_ = status;
   if (screen_ == UiScreen::Channels || screen_ == UiScreen::Contacts ||
-      screen_ == UiScreen::Service) render();
+      screen_ == UiScreen::Service || screen_ == UiScreen::Conversation) render();
 }
 
 void CompanionUi::updateStatusHeader(bool companion_ready) {
@@ -748,9 +838,9 @@ void CompanionUi::setFocus(bool composer) {
   if (!composer && has_reading_offset_snapshot_ &&
       selected_message_ == message_selection_before_composer_) {
     message_offset_ = offsetForVisibleSelection(selected_message_,
-        reading_message_offset_before_composer_, messages().size(), visibleMessageRows());
+        reading_message_offset_before_composer_, messageCount(), visibleMessageRows());
   } else {
-    message_offset_ = offsetForVisibleSelection(selected_message_, message_offset_, messages().size(),
+    message_offset_ = offsetForVisibleSelection(selected_message_, message_offset_, messageCount(),
                                                 visibleMessageRows());
   }
   if (!composer) has_reading_offset_snapshot_ = false;
@@ -1257,8 +1347,8 @@ void CompanionUi::key(UiKey key_value) {
     } else if (message_detail_open_) {
       editor_return_to_detail_ = true;
       std::string reply_prefix;
-      if (!direct_conversation_ && selected_message_ < messages().size()) {
-        const UiMessage& message = messages()[selected_message_];
+      if (!direct_conversation_ && selected_message_ < messageCount()) {
+        const UiMessage& message = messageAt(selected_message_);
         std::string sender = message.outgoing ? local_node_name_ : message.sender;
         if (!message.outgoing && message.sender == "Channel")
           sender = messageDisplayParts(message, false).first;
@@ -1284,7 +1374,7 @@ void CompanionUi::key(UiKey key_value) {
         lv_textarea_set_cursor_pos(textarea_, static_cast<int32_t>(characters));
         updateCompositionCursor();
       }
-    } else if (!message_detail_open_ && !messages().empty()) {
+    } else if (!message_detail_open_ && messageCount() != 0) {
       detail_scroll_position_ = 0;
       message_detail_open_ = true;
       detail_hint_visible_ = true;
@@ -1311,10 +1401,12 @@ void CompanionUi::key(UiKey key_value) {
   if (composer_focused_ && textarea_) {
     if (key_value == UiKey::Backspace) {
       lv_textarea_delete_char(textarea_);
+      preserved_snapshot_drafts_.erase(currentDraftKey());
       saveDraftFromWidget();
       updateMessageByteIndicator();
     } else if (key_value == UiKey::Delete) {
       lv_textarea_delete_char_forward(textarea_);
+      preserved_snapshot_drafts_.erase(currentDraftKey());
       saveDraftFromWidget();
       updateMessageByteIndicator();
     } else if (key_value == UiKey::Left) {
@@ -1349,7 +1441,7 @@ std::string CompanionUi::currentDraftKey() const {
 }
 
 void CompanionUi::moveMessageSelection(int direction) {
-  const size_t count = messages().size();
+  const size_t count = messageCount();
   if (count == 0) return;
   if (direction < 0) selected_message_ = selected_message_ == 0 ? 0 : selected_message_ - 1;
   else selected_message_ = std::min(selected_message_ + 1, count - 1);
@@ -1461,8 +1553,22 @@ void CompanionUi::saveDraftFromWidget() {
     }
     draft_ = lv_textarea_get_text(textarea_);
     if (screen_ == UiScreen::Conversation &&
-        (direct_conversation_ || selected_channel_ < channels_.size()))
+        (direct_conversation_ || selected_channel_ < channels_.size())) {
       session_drafts_[currentDraftKey()] = draft_;
+      if (active_reply_sender_.empty()) {
+        std::string error;
+        if (direct_conversation_) {
+          auto found = direct_history_indexes_.find(direct_contact_key_);
+          if (found != direct_history_indexes_.end() &&
+              !direct_history_store_.setDraft(found->second, draft_, error)) status_ = "Draft save failed";
+        } else {
+          const uint8_t slot = channels_[selected_channel_].index;
+          auto found = channel_history_indexes_.find(slot);
+          if (found != channel_history_indexes_.end() &&
+              !history_store_.setDraft(found->second, draft_, error)) status_ = "Draft save failed";
+        }
+      }
+    }
   }
 }
 
@@ -1474,6 +1580,7 @@ void CompanionUi::loadPersistentChannels(bool preserve_session) {
     const auto current = current_configs.find(it->first);
     if (current == current_configs.end() || current->second != it->second) {
       history_[it->first].clear();
+      channel_history_indexes_.erase(it->first);
       unread_[it->first] = 0;
       loaded_history_keys_.erase(it->first);
       it = channel_config_keys_.erase(it);
@@ -1490,39 +1597,40 @@ void CompanionUi::loadPersistentChannels(bool preserve_session) {
 
     const std::string load_key = hex(companion_public_key_.data(), companion_public_key_.size()) + ":" + config_key;
     if (loaded_history_keys_[index] == load_key) continue;
-    const bool has_session_data = preserve_session &&
-        (!history_[index].empty() || unread_[index] != 0);
-
-    ChannelHistory saved;
+    const bool has_session_data = preserve_session && !history_[index].empty();
+    ChannelHistoryIndex paged;
     bool matched = false;
     std::string error;
     const auto fingerprint = channelSecretFingerprint(channel.secret.data(), channel.secret.size());
-    if (!history_store_.load(companion_public_key_, index, channel.name, fingerprint,
-                             saved, matched, error)) {
+    if (!history_store_.openPaged(companion_public_key_, index, channel.name, fingerprint,
+                                  paged, matched, error)) {
       status_ = "History unavailable: " + error;
       continue;
     }
     if (matched) {
-      auto& log = history_[index];
-      if (!has_session_data || log.empty()) {
-        log.clear();
-        for (const auto& item : saved.messages)
-          log.push_back({item.text, item.state, item.outgoing ? "You" : "Channel", item.outgoing, item.timestamp});
-      } else {
-        std::vector<UiMessage> combined;
-        for (const auto& item : saved.messages)
-          combined.push_back({item.text, item.state, item.outgoing ? "You" : "Channel", item.outgoing, item.timestamp});
-        combined.insert(combined.end(), log.begin(), log.end());
-        if (combined.size() > 100) combined.erase(combined.begin(), combined.end() - 100);
-        log = std::move(combined);
-      }
-      if (!has_session_data) unread_[index] = saved.unread;
-      else unread_[index] += saved.unread;
+      unread_[index] = paged.unread + (has_session_data ? unread_[index] : 0);
       status_ = "History restored";
+      if (!paged.draft.empty()) preserved_snapshot_drafts_[config_key] = paged.draft;
+      else preserved_snapshot_drafts_.erase(config_key);
+      channel_history_indexes_[index] = std::move(paged);
+      if (has_session_data) {
+        auto& pending = history_[index];
+        for (const auto& item : pending) {
+          size_t ignored = 0;
+          if (!history_store_.append(channel_history_indexes_[index],
+              {item.timestamp, item.outgoing, item.state, item.text}, ignored, error)) {
+            status_ = "History save failed";
+            break;
+          }
+        }
+        pending.clear();
+        if (unread_[index] != channel_history_indexes_[index].unread)
+          history_store_.setUnread(channel_history_indexes_[index], unread_[index], error);
+      }
     }
     loaded_history_keys_[index] = load_key;
-    if (preserve_session && has_session_data) persistChannel(index);
   }
+  invalidateMessagePage();
 }
 
 void CompanionUi::persistChannel(uint8_t channel_index) {
@@ -1532,42 +1640,43 @@ void CompanionUi::persistChannel(uint8_t channel_index) {
   });
   if (channel == channels_.end()) return;
 
-  ChannelHistory saved;
-  saved.unread = static_cast<uint32_t>(std::min<size_t>(unread_[channel_index], UINT32_MAX));
-  // v2 includes a draft field for compatibility; drafts are session-only.
-  const auto found = history_.find(channel_index);
-  if (found != history_.end()) {
-    const size_t start = found->second.size() > 100 ? found->second.size() - 100 : 0;
-    for (size_t i = start; i < found->second.size(); ++i) {
-      const auto& item = found->second[i];
-      saved.messages.push_back({item.timestamp, item.outgoing, item.state, item.text});
-    }
-  }
-  const auto fingerprint = channelSecretFingerprint(channel->secret.data(), channel->secret.size());
   std::string error;
-  if (!history_store_.save(companion_public_key_, channel_index, channel->name, fingerprint, saved, error))
+  auto found=channel_history_indexes_.find(channel_index);
+  if(found==channel_history_indexes_.end()){const auto fp=channelSecretFingerprint(channel->secret.data(),channel->secret.size());ChannelHistoryIndex index;bool matched=false;if(!history_store_.openPaged(companion_public_key_,channel_index,channel->name,fp,index,matched,error)||!matched){status_="History save failed";return;}found=channel_history_indexes_.emplace(channel_index,std::move(index)).first;}
+  if (found->second.unread == unread_[channel_index]) return;
+  if (!history_store_.setUnread(found->second, unread_[channel_index], error)) {
     status_ = "History save failed";
+    if (screen_ == UiScreen::Conversation) render();
+  }
 }
 
 void CompanionUi::persistDirect(const std::string& public_key) {
   if (companion_public_key_.size() != 32) return;
   std::vector<uint8_t> remote;
   if (!parseHex(public_key, remote) || remote.size() != 32) return;
-  std::vector<StoredDirectMessage> saved;
-  const auto found = direct_history_.find(public_key);
-  if (found != direct_history_.end()) {
-    const auto& log = found->second;
-    const size_t start = log.size() > 100 ? log.size() - 100 : 0;
-    for (size_t i = start; i < log.size(); ++i) {
-      const auto& item = log[i];
-      saved.push_back({item.timestamp, item.received_timestamp, item.outgoing,
-                       item.path_len, item.state, item.text});
-    }
-  }
   std::string error;
-  if (!direct_history_store_.save(companion_public_key_, remote, saved,
-                                  static_cast<uint32_t>(std::min<size_t>(direct_unread_[public_key], UINT32_MAX)), error))
+  auto found=direct_history_indexes_.find(public_key);
+  if(found==direct_history_indexes_.end()){DirectMessageHistoryIndex index;if(!direct_history_store_.openPaged(companion_public_key_,remote,index,error,false)){status_="Direct history save failed";return;}found=direct_history_indexes_.emplace(public_key,std::move(index)).first;}
+  if (found->second.unread == direct_unread_[public_key]) return;
+  if (!direct_history_store_.setUnread(found->second, direct_unread_[public_key], error)) {
     status_ = "Direct history save failed";
+    if (screen_ == UiScreen::Conversation) render();
+  }
+}
+
+bool CompanionUi::ensureDirectHistory(const std::string& public_key) {
+  if (direct_history_indexes_.find(public_key) != direct_history_indexes_.end()) return true;
+  std::vector<uint8_t> remote;
+  if (companion_public_key_.size() != 32 || !parseHex(public_key, remote) || remote.size() != 32) return false;
+  DirectMessageHistoryIndex index;
+  std::string error;
+  if (!direct_history_store_.openPaged(companion_public_key_, remote, index, error, false)) {
+    status_ = "History unavailable: " + error;
+    return false;
+  }
+  direct_unread_[public_key] = index.unread;
+  direct_history_indexes_[public_key] = std::move(index);
+  return true;
 }
 
 void CompanionUi::openSelectedChannel() {
@@ -1575,11 +1684,21 @@ void CompanionUi::openSelectedChannel() {
   active_reply_sender_.clear();
   unread_[channels_[selected_channel_].index] = 0;
   persistChannel(channels_[selected_channel_].index);
-  history_[channels_[selected_channel_].index];
+  direct_conversation_ = false;
+  invalidateMessagePage();
   const std::string draft_key = currentDraftKey();
   const auto saved_draft = session_drafts_.find(draft_key);
   if (saved_draft != session_drafts_.end()) draft_ = saved_draft->second;
-  else draft_.clear();
+  else {
+    const uint8_t slot = channels_[selected_channel_].index;
+    auto index = channel_history_indexes_.find(slot);
+    if (index != channel_history_indexes_.end()) draft_ = index->second.draft;
+    else {
+      auto legacy = preserved_snapshot_drafts_.find(channelConfigKey(channels_[selected_channel_]));
+      draft_ = legacy == preserved_snapshot_drafts_.end() ? std::string() : legacy->second;
+    }
+    session_drafts_[draft_key] = draft_;
+  }
   screen_ = UiScreen::Conversation;
   direct_conversation_ = false;
   composer_focused_ = false;
@@ -1587,9 +1706,9 @@ void CompanionUi::openSelectedChannel() {
   editor_return_to_detail_ = false;
   detail_hint_visible_ = false;
   detail_scroll_position_ = 0;
-  selected_message_ = messages().empty() ? 0 : messages().size() - 1;
-  message_offset_ = messages().size() > visibleMessageRows()
-                        ? messages().size() - visibleMessageRows() : 0;
+  selected_message_ = messageCount() == 0 ? 0 : messageCount() - 1;
+  message_offset_ = messageCount() > visibleMessageRows()
+                        ? messageCount() - visibleMessageRows() : 0;
   render();
 }
 
@@ -1614,18 +1733,25 @@ void CompanionUi::openSelectedContact() {
   direct_conversation_ = true;
   active_reply_sender_.clear();
   direct_contact_key_ = contact.public_key;
+  ensureDirectHistory(direct_contact_key_);
   direct_unread_[direct_contact_key_] = 0;
   persistDirect(direct_contact_key_);
+  invalidateMessagePage();
   const auto saved_draft = session_drafts_.find(currentDraftKey());
-  draft_ = saved_draft == session_drafts_.end() ? std::string() : saved_draft->second;
+  if (saved_draft != session_drafts_.end()) draft_ = saved_draft->second;
+  else {
+    auto index = direct_history_indexes_.find(direct_contact_key_);
+    draft_ = index == direct_history_indexes_.end() ? std::string() : index->second.draft;
+    session_drafts_[currentDraftKey()] = draft_;
+  }
   screen_ = UiScreen::Conversation;
   composer_focused_ = false;
   message_detail_open_ = false;
   detail_hint_visible_ = false;
   detail_scroll_position_ = 0;
-  selected_message_ = messages().empty() ? 0 : messages().size() - 1;
-  message_offset_ = messages().size() > visibleMessageRows()
-      ? messages().size() - visibleMessageRows() : 0;
+  selected_message_ = messageCount() == 0 ? 0 : messageCount() - 1;
+  message_offset_ = messageCount() > visibleMessageRows()
+      ? messageCount() - visibleMessageRows() : 0;
   render();
 }
 
@@ -2088,75 +2214,100 @@ void CompanionUi::sendDraft() {
     std::vector<uint8_t> remote;
     MessageDiagnostic diagnostic;
     const bool valid_key = parseHex(direct_contact_key_, remote);
-    if (!valid_key ||
+    if (!valid_key || !ensureDirectHistory(direct_contact_key_) ||
         !companion_.submitDirectMessage(remote, draft_, sent_timestamp, diagnostic, error, 1500)) {
       if (!valid_key) error = "message requires a 32-byte public key";
+      if (valid_key && error.empty()) error = "direct history unavailable";
       if (!valid_key || explicitMessageSendFailure(error)) {
-        auto& log = direct_history_[direct_contact_key_];
-        log.push_back({draft_, "Failed", "You", true, sent_timestamp, 0xff, 0, 0});
-        if (log.size() > 100) log.erase(log.begin());
-        persistDirect(direct_contact_key_);
+        if (ensureDirectHistory(direct_contact_key_)) {
+          auto& index = direct_history_indexes_.at(direct_contact_key_);
+          size_t message_index = 0;
+          if (!direct_history_store_.append(index,
+              {sent_timestamp, 0, true, 0xff, "Failed", draft_}, message_index, error)) {
+            status_ = "Direct history save failed";
+          }
+        }
       }
+      if (error.empty()) error = "Companion rejected message";
       status_ = "Send failed: " + error;
       render();
       return;
     }
     const std::string state = diagnostic.state == DeliveryState::Delivered ? "Delivered" :
         diagnostic.state == DeliveryState::Unconfirmed ? "Unconfirmed" : "Accepted";
-    auto& log = direct_history_[direct_contact_key_];
-    log.push_back({draft_, state, "You", true, sent_timestamp, 0xff, 0, diagnostic.id});
-    if (log.size() > 100) log.erase(log.begin());
-    selected_message_ = log.empty() ? 0 : log.size() - 1;
+    auto& index = direct_history_indexes_.at(direct_contact_key_);
+    size_t message_index = 0;
+    if (!direct_history_store_.append(index,
+        {sent_timestamp, 0, true, 0xff, state, draft_}, message_index, error)) {
+      status_ = "Direct history save failed: " + error;
+      render();
+      return;
+    }
+    if (diagnostic.id != 0 && diagnostic.state == DeliveryState::AwaitingAck)
+      direct_diagnostic_locations_[diagnostic.id] = {direct_contact_key_, message_index};
+    selected_message_ = message_index;
     composer_focused_ = false;
     has_reading_offset_snapshot_ = false;
-    message_offset_ = offsetForVisibleSelection(selected_message_, message_offset_, log.size(),
-                                                visibleMessageRows());
+    message_offset_ = offsetForVisibleSelection(selected_message_, message_offset_,
+                                                messageCount(), visibleMessageRows());
     message_detail_open_ = false;
     editor_return_to_detail_ = false;
     detail_hint_visible_ = false;
     const std::string sent_draft_key = currentDraftKey();
     draft_.clear();
     session_drafts_[sent_draft_key].clear();
+    { std::string draft_error; auto stored = direct_history_indexes_.find(direct_contact_key_); if (stored != direct_history_indexes_.end()) direct_history_store_.setDraft(stored->second, "", draft_error); }
     active_reply_sender_.clear();
     const auto ordinary_draft = session_drafts_.find(currentDraftKey());
     draft_ = ordinary_draft == session_drafts_.end() ? std::string() : ordinary_draft->second;
-    persistDirect(direct_contact_key_);
+    direct_unread_[direct_contact_key_] = index.unread;
+    invalidateMessagePage();
     render();
     return;
   }
   if (selected_channel_ >= channels_.size()) return;
-  if (!companion_.sendChannelMessage(channels_[selected_channel_].index, draft_,
-                                     sent_timestamp, error, 1500)) {
-    if (explicitMessageSendFailure(error)) {
-      auto& log = history_[channels_[selected_channel_].index];
-      log.push_back({draft_, "Failed", "You", true, sent_timestamp});
-      if (log.size() > 100) log.erase(log.begin());
-      persistChannel(channels_[selected_channel_].index);
+  const uint8_t slot = channels_[selected_channel_].index;
+  if (!companion_.sendChannelMessage(slot, draft_, sent_timestamp, error, 1500)) {
+    if (explicitMessageSendFailure(error) && channel_history_indexes_.find(slot) != channel_history_indexes_.end()) {
+      auto& index = channel_history_indexes_.at(slot);
+      size_t ignored = 0;
+      if (!history_store_.append(index, {sent_timestamp, true, "Failed", draft_}, ignored, error))
+        status_ = "History save failed";
     }
     status_ = "Send failed: " + error;
-    render(); // draft is intentionally preserved
+    render();
     return;
   }
-  auto& log = history_[channels_[selected_channel_].index];
-  log.push_back({draft_, "Accepted", "You", true, sent_timestamp});
-  if (log.size() > 100) log.erase(log.begin());
-  selected_message_ = log.empty() ? 0 : log.size() - 1;
+  auto found = channel_history_indexes_.find(slot);
+  if (found == channel_history_indexes_.end()) {
+    status_ = "History unavailable";
+    render();
+    return;
+  }
+  size_t message_index = 0;
+  if (!history_store_.append(found->second, {sent_timestamp, true, "Accepted", draft_},
+                             message_index, error)) {
+    status_ = "History save failed: " + error;
+    render();
+    return;
+  }
+  selected_message_ = message_index;
   composer_focused_ = false;
   has_reading_offset_snapshot_ = false;
-  message_offset_ = offsetForVisibleSelection(selected_message_, message_offset_, log.size(),
-                                              visibleMessageRows());
+  message_offset_ = offsetForVisibleSelection(selected_message_, message_offset_,
+                                              messageCount(), visibleMessageRows());
   const std::string sent_draft_key = currentDraftKey();
+  preserved_snapshot_drafts_.erase(sent_draft_key);
   draft_.clear();
   session_drafts_[sent_draft_key].clear();
+  { std::string draft_error; auto stored = channel_history_indexes_.find(channels_[selected_channel_].index); if (stored != channel_history_indexes_.end()) history_store_.setDraft(stored->second, "", draft_error); }
   active_reply_sender_.clear();
   const auto ordinary_draft = session_drafts_.find(currentDraftKey());
   draft_ = ordinary_draft == session_drafts_.end() ? std::string() : ordinary_draft->second;
   message_detail_open_ = false;
   editor_return_to_detail_ = false;
   status_ = "TCP connected";
-  persistChannel(channels_[selected_channel_].index);
-  // Leave the footer dedicated to keyboard hints and TCP connection status.
-  // The bubble label records the narrower RESP_CODE_OK meaning.
+  invalidateMessagePage();
   render();
 }
 
@@ -2165,86 +2316,119 @@ void CompanionUi::appendIncoming(const IncomingMessage& incoming) {
     if (incoming.sender_prefix.size() != 6) return;
     const std::string prefix = hex(incoming.sender_prefix.data(), incoming.sender_prefix.size());
     std::vector<const Contact*> matches;
-    for (const auto& contact : contacts_) {
-      if (contact.public_key.compare(0, prefix.size(), prefix) == 0)
-        matches.push_back(&contact);
-    }
+    for (const auto& contact : contacts_)
+      if (contact.public_key.compare(0, prefix.size(), prefix) == 0) matches.push_back(&contact);
     if (matches.size() != 1) {
       status_ = matches.empty() ? "Direct message from unknown contact" :
-                                   "Direct message sender prefix is ambiguous";
+                                  "Direct message sender prefix is ambiguous";
       return;
     }
     const Contact& contact = *matches.front();
-    if (contact.type != 1) {
-      status_ = "Direct message sender is not a Chat contact";
-      return;
-    }
+    if (contact.type != 1) { status_ = "Direct message sender is not a Chat contact"; return; }
     if (incoming_message_activity_) incoming_message_activity_("incoming direct message");
     const uint32_t received_at = static_cast<uint32_t>(std::time(nullptr));
-    auto& log = direct_history_[contact.public_key];
     const bool current = screen_ == UiScreen::Conversation && direct_conversation_ &&
                          direct_contact_key_ == contact.public_key;
+    const size_t old_count = current ? messageCount() : 0;
     const bool following_tail = current && !composer_focused_ &&
-        (log.empty() || selected_message_ >= log.size() - 1);
-    log.push_back({incoming.text, "", contact.name, false, incoming.timestamp,
-                   incoming.path_len, received_at, 0});
-    if (log.size() > 100) log.erase(log.begin());
+        (old_count == 0 || selected_message_ >= old_count - 1);
+    StoredDirectMessage stored{incoming.timestamp, received_at, false,
+                               incoming.path_len, "", incoming.text};
+    if (!ensureDirectHistory(contact.public_key)) {
+      direct_history_[contact.public_key].push_back({incoming.text, "", contact.name, false,
+          incoming.timestamp, incoming.path_len, received_at, 0});
+      status_ = "Direct history unavailable";
+    } else {
+      auto& index = direct_history_indexes_.at(contact.public_key);
+      size_t message_index = 0;
+      std::string error;
+      if (!direct_history_store_.append(index, stored, message_index, error)) {
+        direct_history_[contact.public_key].push_back({incoming.text, "", contact.name, false,
+            incoming.timestamp, incoming.path_len, received_at, 0});
+        status_ = "Direct history save failed: " + error;
+      }
+      if (!current) {
+        ++direct_unread_[contact.public_key];
+        if (index.file_exists && !direct_history_store_.setUnread(index, direct_unread_[contact.public_key], error))
+          status_ = "Direct unread count save failed: " + error;
+      }
+    }
     if (current && following_tail) {
-      selected_message_ = log.size() - 1;
-      message_offset_ = log.size() > visibleMessageRows() ? log.size() - visibleMessageRows() : 0;
-    } else if (!current) {
+      selected_message_ = messageCount() - 1;
+      message_offset_ = messageCount() > visibleMessageRows() ? messageCount() - visibleMessageRows() : 0;
+    } else if (!current && direct_history_indexes_.find(contact.public_key) == direct_history_indexes_.end()) {
       ++direct_unread_[contact.public_key];
     }
-    persistDirect(contact.public_key);
+    invalidateMessagePage();
     sortContactsByActivity();
+    if (current) render();
     return;
   }
   auto channel = std::find_if(channels_.begin(), channels_.end(), [&](const Channel& item) {
     return item.index == incoming.channel_index;
   });
-  if (channel == channels_.end()) {
-    return;
-  }
+  if (channel == channels_.end()) return;
   if (incoming_message_activity_) incoming_message_activity_("incoming channel message");
-  auto& log = history_[incoming.channel_index];
-  const bool current_conversation = screen_ == UiScreen::Conversation && selected_channel_ < channels_.size() &&
-      channels_[selected_channel_].index == incoming.channel_index;
-  const bool following_tail = current_conversation && !composer_focused_ &&
-      (log.empty() || selected_message_ >= log.size() - 1);
-  log.push_back({incoming.text, "", "Channel", false, incoming.timestamp, incoming.path_len});
-  if (log.size() > 100) log.erase(log.begin());
-  if (current_conversation) {
-    if (following_tail) {
-      selected_message_ = log.size() - 1;
-      message_offset_ = log.size() > visibleMessageRows()
-                            ? log.size() - visibleMessageRows() : 0;
-    }
+  const uint8_t slot = incoming.channel_index;
+  const bool current = screen_ == UiScreen::Conversation && !direct_conversation_ &&
+      selected_channel_ < channels_.size() && channels_[selected_channel_].index == slot;
+  const size_t old_count = current ? messageCount() : 0;
+  const bool following_tail = current && !composer_focused_ &&
+      (old_count == 0 || selected_message_ >= old_count - 1);
+  auto found = channel_history_indexes_.find(slot);
+  if (found == channel_history_indexes_.end()) {
+    history_[slot].push_back({incoming.text, "", "Channel", false, incoming.timestamp,
+                              incoming.path_len});
+    ++unread_[slot];
+    status_ = "History unavailable";
   } else {
-    ++unread_[incoming.channel_index];
+    size_t message_index = 0;
+    std::string error;
+    if (!history_store_.append(found->second,
+        {incoming.timestamp, false, "", incoming.text}, message_index, error)) {
+      history_[slot].push_back({incoming.text, "", "Channel", false, incoming.timestamp,
+                                incoming.path_len});
+      status_ = "History save failed: " + error;
+    }
+    if (!current) {
+      ++unread_[slot];
+      if (found->second.file_exists && !history_store_.setUnread(found->second, unread_[slot], error))
+        status_ = "Unread count save failed: " + error;
+    }
   }
-  persistChannel(incoming.channel_index);
+  if (current && following_tail) {
+    selected_message_ = messageCount() - 1;
+    message_offset_ = messageCount() > visibleMessageRows() ? messageCount() - visibleMessageRows() : 0;
+  }
+  invalidateMessagePage();
+  if (current) render();
 }
 
 void CompanionUi::refreshDirectDeliveryStates() {
   companion_.expirePendingMessages();
   bool changed = false;
   const auto& diagnostics = companion_.messages();
-  for (auto& entry : direct_history_) {
-    bool thread_changed = false;
-    for (auto& message : entry.second) {
-      if (!message.outgoing || message.diagnostic_id == 0) continue;
-      const auto diagnostic = diagnostics.find(message.diagnostic_id);
-      if (diagnostic == diagnostics.end()) continue;
-      const std::string state = diagnostic->second.state == DeliveryState::Delivered ? "Delivered" :
-          diagnostic->second.state == DeliveryState::Unconfirmed ? "Unconfirmed" : "Accepted";
-      if (message.state != state) {
-        message.state = state;
-        changed = thread_changed = true;
+  for (auto it = direct_diagnostic_locations_.begin(); it != direct_diagnostic_locations_.end();) {
+    const auto diagnostic = diagnostics.find(it->first);
+    if (diagnostic == diagnostics.end()) { ++it; continue; }
+    if (diagnostic->second.state == DeliveryState::AwaitingAck) { ++it; continue; }
+    const std::string state = diagnostic->second.state == DeliveryState::Delivered ? "Delivered" : "Unconfirmed";
+    auto index = direct_history_indexes_.find(it->second.first);
+    if (index != direct_history_indexes_.end()) {
+      std::string error;
+      if (direct_history_store_.updateState(index->second, it->second.second, state, error)) {
+        changed = true;
+        it = direct_diagnostic_locations_.erase(it);
+      } else {
+        status_ = "Delivery state save failed: " + error;
+        ++it;
       }
-    }
-    if (thread_changed) persistDirect(entry.first);
+    } else it = direct_diagnostic_locations_.erase(it);
   }
-  if (changed && screen_ == UiScreen::Conversation && direct_conversation_) render();
+  if (changed) {
+    invalidateMessagePage();
+    if (screen_ == UiScreen::Conversation && direct_conversation_) render();
+  }
 }
 
 void CompanionUi::drainIncomingQueue() {
@@ -2465,6 +2649,8 @@ void CompanionUi::render() {
     lv_obj_set_style_border_side(footer, LV_BORDER_SIDE_TOP, 0);
     lv_obj_set_style_border_color(footer, kLine, 0); lv_obj_set_style_border_width(footer, 1, 0);
     const bool editor_over_limit = editing && messagePayloadBytesOver() != 0;
+    const bool history_save_error = screen_ == UiScreen::Conversation &&
+        (status_ == "History save failed" || status_ == "Direct history save failed");
     const bool tools_status = screen_ == UiScreen::Tools && !tools_result_key_.empty();
     const bool channel_status = screen_ == UiScreen::Channels && !channel_notice_key_.empty();
     const std::string channel_management_hint = channel_management_state_ == ChannelManagementState::RemoveConfirm
@@ -2479,7 +2665,10 @@ void CompanionUi::render() {
             ? tr("hint.channel_choice") :
         channel_management_state_ == ChannelManagementState::AddTypeChoice
             ? tr("hint.channel_choice") : tr("hint.channel_back");
-    const std::string hint = tools_status ? tr(tools_result_key_.c_str()) :
+    const std::string hint = history_save_error
+        ? tr(status_ == "History save failed" ? "message.history_save_failed" :
+                                                 "message.direct_history_save_failed") :
+        tools_status ? tr(tools_result_key_.c_str()) :
         channel_status ? tr(channel_notice_key_.c_str()) :
         screen_ == UiScreen::ChannelManagement ? channel_management_hint : screen_ == UiScreen::Channels
         ? tr("hint.channels") :
@@ -2517,7 +2706,8 @@ void CompanionUi::render() {
     lv_obj_t* hint_label = label(footer, hint.c_str(), 7, 5,
         editing ? 194 : 306, 17, &lv_font_montserrat_10,
         tools_status ? (tools_result_error_ ? kError : kAccent) :
-        channel_status ? (channel_notice_error_ ? kError : kAccent) : kFooterText);
+        channel_status ? (channel_notice_error_ ? kError : kAccent) :
+        history_save_error ? kError : kFooterText);
     if (editing) {
       editor_hint_label_ = hint_label;
       message_bytes_label_ = label(footer, "", 205, 5, 108, 17,
@@ -2554,7 +2744,9 @@ void CompanionUi::renderChannels() {
     const auto unread_it = unread_.find(channel.index);
     const size_t unread = unread_it == unread_.end() ? 0 : unread_it->second;
     const auto history_it = history_.find(channel.index);
-    const bool has_history = history_it != history_.end() && !history_it->second.empty();
+    const auto index_it = channel_history_indexes_.find(channel.index);
+    const bool has_history = (index_it != channel_history_indexes_.end() && !index_it->second.record_offsets.empty()) ||
+        (history_it != history_.end() && !history_it->second.empty());
     const std::string badge_text = unread
         ? uiFormat(language_, "channel.badge.unread", {{"count", std::to_string(unread)}})
         : tr(has_history ? "channel.badge.read" : "channel.badge.empty");
@@ -3777,9 +3969,9 @@ void CompanionUi::renderRepeaterDiscovery() {
 }
 
 void CompanionUi::renderConversation() {
-  const auto& log = messages();
-  if (message_detail_open_ && !composer_focused_ && selected_message_ < log.size()) {
-    const auto& message = log[selected_message_];
+  const size_t log_size = messageCount();
+  if (message_detail_open_ && !composer_focused_ && selected_message_ < log_size) {
+    const auto& message = messageAt(selected_message_);
     const auto [display_sender, display_body] = messageDisplayParts(message, direct_conversation_);
     auto* metadata_panel = lv_obj_create(content_);
     lv_obj_remove_style_all(metadata_panel);
@@ -3833,13 +4025,13 @@ void CompanionUi::renderConversation() {
             &lv_font_montserrat_10, kAccent);
     }
   } else if (!composer_focused_) {
-    const size_t start = std::min(message_offset_, log.size());
+    const size_t start = std::min(message_offset_, log_size);
     const size_t visible_rows = static_cast<size_t>(std::clamp(
         lv_obj_get_height(content_) / static_cast<int>(kMessageRowHeight), 1,
         static_cast<int>(kReadingMessageRows)));
-    for (size_t row = 0; row < visible_rows && start + row < log.size(); ++row) {
+    for (size_t row = 0; row < visible_rows && start + row < log_size; ++row) {
       const size_t index = start + row;
-      const auto& message = log[index];
+      const auto& message = messageAt(index);
       const auto [display_sender, display_body] = messageDisplayParts(message, direct_conversation_);
       const bool mentioned = !direct_conversation_ && messageMentionsLocalName(index);
       auto* item = lv_obj_create(content_);
@@ -3894,7 +4086,7 @@ void CompanionUi::renderConversation() {
                                                     delivered, failed);
     }
   }
-  if (log.empty() && !composer_focused_) {
+  if (log_size == 0 && !composer_focused_) {
     auto* empty = lv_obj_create(content_); lv_obj_remove_style_all(empty);
     lv_obj_set_pos(empty, 3, 5); lv_obj_set_size(empty, 304, 42); stylePanel(empty, kRow);
     label(empty, tr("empty.no_messages").c_str(), 11, 12, 280, 20, &lv_font_montserrat_14, kMuted);

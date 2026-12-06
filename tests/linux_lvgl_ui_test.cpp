@@ -2502,6 +2502,7 @@ int main(int argc, char** argv) {
     CompanionTools draft_client(draft_io);
     std::vector<Channel> draft_channels{{0, "One", std::vector<uint8_t>(16, 1)},
                                         {1, "Two", std::vector<uint8_t>(16, 2)}};
+    std::filesystem::remove_all(out + "/session-drafts");
     CompanionUi fresh_launch(draft_client, draft_channels, out + "/session-drafts", identity_a);
     fresh_launch.key(UiKey::Enter);
     assert(fresh_launch.draft().empty());
@@ -2556,6 +2557,15 @@ int main(int argc, char** argv) {
     assert(old_public.messages()[0].text == "Public retained one");
     assert(old_public.messages()[2].text == "Public retained three");
     assert(old_public.unreadCount(0) == 3 && old_public.draft().empty());
+    old_public.key(UiKey::Enter); // reading the legacy channel must not erase its stored draft
+    ChannelHistory still_preserved;
+    bool still_matched = false;
+    const auto old_fingerprint = channelSecretFingerprint(channels_for_store[0].secret.data(),
+                                                           channels_for_store[0].secret.size());
+    assert(store.load(identity_a, 0, "Public", old_fingerprint, still_preserved,
+                      still_matched, error));
+    assert(still_matched && still_preserved.draft == old_snapshot.draft &&
+           still_preserved.messages.size() == old_snapshot.messages.size());
   }
   {
     const std::string multi_dir = out + "/multi-channel-history";
@@ -3889,6 +3899,108 @@ int main(int argc, char** argv) {
         assert(saveSimulatorScreenshot(prefix + "-editor-over-limit-320x170.ppm"));
       }
     }
+  }
+
+  // Exercise the real GUI restore path with channel and DM history whose
+  // serialized payloads each exceed 80 KiB and contain more than 100 records.
+  {
+    const std::string state = out + "/large-history-ui";
+    std::filesystem::remove_all(state);
+    const std::vector<uint8_t> local(32, 0x31), remote(32, 0x42), secret(16, 0x53);
+    const std::vector<Channel> channel_set{{0, "Public", secret}};
+    ChannelHistoryStore channels_store(state);
+    ChannelHistory channel_history;
+    channel_history.unread = 101;
+    for (uint32_t i = 0; i < 240; ++i)
+      channel_history.messages.push_back({i + 1, (i % 2) != 0, "Accepted", std::string(480, 'c')});
+    std::string error;
+    const auto fp = channelSecretFingerprint(secret.data(), secret.size());
+    assert(channels_store.save(local, 0, "Public", fp, channel_history, error));
+    DirectMessageHistoryStore direct_store(state);
+    std::vector<StoredDirectMessage> dm_history;
+    for (uint32_t i = 0; i < 220; ++i)
+      dm_history.push_back({i + 10, i + 20, (i % 2) != 0, 1, "Delivered", std::string(498, 'd')});
+    assert(direct_store.save(local, remote, dm_history, 202, error));
+
+    FakeTransport history_io;
+    CompanionTools history_client(history_io);
+    Contact peer;
+    peer.type = 1;
+    peer.name = "Large history peer";
+    peer.public_key = hex(remote.data(), remote.size());
+    CompanionUi restored(history_client, channel_set, state, local);
+    assert(restored.messages().size() == 240 && restored.unreadCount(0) == 101);
+    restored.key(UiKey::Right); // Contacts
+    restored.setContacts({peer});
+    restored.key(UiKey::Enter);
+    assert(restored.screen() == UiScreen::Conversation && restored.messages().size() == 220 &&
+           restored.messages().front().text.size() == 498);
+    assert(restored.selectedMessage() == 219 && restored.messageOffset() == 216);
+    for (int i = 0; i < 219; ++i) restored.key(UiKey::Up);
+    assert(restored.selectedMessage() == 0 && restored.messageOffset() == 0);
+  }
+  {
+    // Disk-backed paging after a process restart: opening a large channel and
+    // DM reads only the tail page; moving upward causes older pages to load.
+    const std::string paged_state = out + "/paged-history-restart";
+    std::filesystem::remove_all(paged_state);
+    std::string paging_error;
+    Channel paged_channel{0, "Public", std::vector<uint8_t>(16, 0x32)};
+    const auto paged_fp = channelSecretFingerprint(paged_channel.secret.data(), paged_channel.secret.size());
+    ChannelHistoryStore paged_store(paged_state);
+    ChannelHistory paged_history;
+    for (uint32_t i = 0; i < 240; ++i)
+      paged_history.messages.push_back({i + 1, false, "", std::string(400, char('a' + i % 20))});
+    assert(paged_store.save(identity_a, 0, "Public", paged_fp, paged_history, paging_error));
+    std::vector<uint8_t> paged_peer_key(32, 0x74);
+    DirectMessageHistoryStore paged_dm_store(paged_state);
+    std::vector<StoredDirectMessage> paged_dms;
+    for (uint32_t i = 0; i < 220; ++i)
+      paged_dms.push_back({i + 1, i + 2, false, 1, "", std::string(498, 'd')});
+    assert(paged_dm_store.save(identity_a, paged_peer_key, paged_dms, 0, paging_error));
+
+    FakeTransport paged_io;
+    CompanionTools paged_client(paged_io);
+    CompanionUi paged_ui(paged_client, {paged_channel}, paged_state, identity_a);
+    assert(paged_ui.messagePageLoadsForTest() == 0);
+    paged_ui.key(UiKey::Enter);
+    assert(paged_ui.selectedMessage() == 239 && paged_ui.messagePageLoadsForTest() == 1);
+    for (int i = 0; i < 20; ++i) paged_ui.key(UiKey::Up);
+    assert(paged_ui.selectedMessage() == 219 && paged_ui.messagePageLoadsForTest() >= 2);
+    paged_ui.key(UiKey::Tab);
+    paged_ui.text('x');
+    paged_ui.key(UiKey::Back);
+    paged_ui.key(UiKey::Back);
+
+    Contact paged_peer;
+    paged_peer.type = 1;
+    paged_peer.name = "Paged peer";
+    paged_peer.public_key = hex(paged_peer_key.data(), paged_peer_key.size());
+    paged_ui.key(UiKey::Right);
+    paged_ui.setContacts({paged_peer});
+    paged_ui.key(UiKey::Enter);
+    assert(paged_ui.screen() == UiScreen::Conversation && paged_ui.selectedMessage() == 219);
+    const size_t dm_pages_before = paged_ui.messagePageLoadsForTest();
+    assert(dm_pages_before >= 3);
+    for (int i = 0; i < 29; ++i) paged_ui.key(UiKey::Up);
+    assert(paged_ui.selectedMessage() == 190 && paged_ui.messagePageLoadsForTest() > dm_pages_before);
+    FakeTransport restarted_io;
+    CompanionTools restarted_client(restarted_io);
+    CompanionUi restarted_paged(restarted_client, {paged_channel}, paged_state, identity_a);
+    restarted_paged.key(UiKey::Enter);
+    restarted_paged.key(UiKey::Tab);
+    assert(restarted_paged.draft() == "x");
+  }
+  {
+    const std::string blocked_state = out + "/blocked-history-state";
+    std::filesystem::remove_all(blocked_state);
+    { std::ofstream file(blocked_state); file << "not a directory"; }
+    FakeTransport error_io;
+    CompanionTools error_client(error_io);
+    CompanionUi error_ui(error_client, {{0, "Public", std::vector<uint8_t>(16, 0x17)}},
+                         blocked_state, std::vector<uint8_t>(32, 0x71));
+    error_ui.key(UiKey::Enter);
+    assert(error_ui.statusForTest() == "History save failed");
   }
 
   return 0;
