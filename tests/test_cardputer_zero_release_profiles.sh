@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd -- "$(dirname -- "$0")/.." && pwd)"
-RELEASE_TAG="${MESHCORE_RELEASE_TAG:-v1.18.0-cardputer-zero.1}"
+RELEASE_TAG="${MESHCORE_RELEASE_TAG:-$(cat "$ROOT/packaging/cardputer-zero-deb/release-version")}"
 RELEASE_VERSION="${RELEASE_TAG#v}"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/meshcore-release-profile-test.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT

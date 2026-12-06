@@ -110,11 +110,11 @@ int main(int argc, char** argv) {
     const std::string manifest = about_state + "/RELEASE-MANIFEST.txt";
     {
       std::ofstream file(manifest);
-      file << "Release: v1.19.0-cardputer-zero.2\n"
+      file << "Release: v1.19.0-cardputer-zero.6\n"
               "Profile: full\nArchitecture: aarch64\n";
     }
     const std::string release_version = appVersionFromReleaseManifest(manifest);
-    assert(release_version == "v1.19.0-cardputer-zero.2");
+    assert(release_version == "v1.19.0-cardputer-zero.6");
     assert(appVersionFromReleaseManifest(about_state + "/missing-manifest") == appBuildVersion());
     assert(uiText(kEnglishLanguage, "about.product") == "MeshCore for M5 CardputerZero");
     assert(uiText(kPolishLanguage, "about.product") == "MeshCore for M5 CardputerZero");
@@ -132,7 +132,7 @@ int main(int argc, char** argv) {
     assert(saveSimulatorScreenshot(out + "/setup-about-en-320x170.ppm"));
     about_ui.key(UiKey::Enter);
     assert(about_ui.screen() == UiScreen::About);
-    assert(about_ui.appVersion() == "v1.19.0-cardputer-zero.2");
+    assert(about_ui.appVersion() == "v1.19.0-cardputer-zero.6");
     assert(about_io.outgoing.empty()); // About works with Companion stopped and is read-only.
     assert(saveSimulatorScreenshot(out + "/about-en-320x170.ppm"));
     about_ui.key(UiKey::Back);

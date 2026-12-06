@@ -12,57 +12,79 @@ OUTPUT="$(realpath -m "$2")"
 command -v dpkg-deb >/dev/null || { echo "dpkg-deb is required" >&2; exit 1; }
 command -v readelf >/dev/null || { echo "readelf is required" >&2; exit 1; }
 
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/meshcore-full-deb.XXXXXX")"
-trap 'rm -rf "$WORK"' EXIT
-tar -xzf "$ARCHIVE" -C "$WORK"
-ROOT="$WORK/package"
-mkdir -p "$ROOT/DEBIAN" "$ROOT/usr/lib/meshcore-companion/packaging/cardputer-zero" \
-  "$ROOT/usr/lib/meshcore-companion/packaging/systemd/user" \
-  "$ROOT/usr/lib/systemd/user" "$ROOT/usr/share/APPLaunch/applications" \
-  "$ROOT/usr/share/APPLaunch/bin" "$ROOT/usr/share/APPLaunch/share/images" \
-  "$ROOT/usr/share/doc/meshcore-companion/licenses" "$ROOT/var/lib/meshcore-companion"
-
-VERSION="$(sed -n 's/^Release: //p' "$WORK/RELEASE-MANIFEST.txt")"
-[[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-cardputer-zero\.[0-9]+$ ]] || {
-  echo "unexpected release: $VERSION" >&2
+ROOT_DIR="$(cd -- "$(dirname -- "$0")/../.." && pwd)"
+RELEASE_VERSION="$(cat "$ROOT_DIR/packaging/cardputer-zero-deb/release-version")"
+[[ "$RELEASE_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-cardputer-zero\.[0-9]+$ ]] || {
+  echo "invalid tracked release version: $RELEASE_VERSION" >&2
   exit 1
 }
-RELEASE_VERSION="${VERSION#v}"
-PACKAGE_VERSION="${RELEASE_VERSION//-/.}"
-COMPANION="$WORK/bin/companion"
-GUI="$WORK/bin/meshcore-linux-lvgl-app"
+MANIFEST_VERSION="$(sed -n 's/^Release: //p' < <(tar -xOzf "$ARCHIVE" ./RELEASE-MANIFEST.txt))"
+[[ "$MANIFEST_VERSION" == "$RELEASE_VERSION" ]] || {
+  echo "archive release $MANIFEST_VERSION differs from tracked release $RELEASE_VERSION" >&2
+  exit 1
+}
+APP_VERSION="$(sed -n 's/^App version: //p' < <(tar -xOzf "$ARCHIVE" ./RELEASE-MANIFEST.txt))"
+[[ "$APP_VERSION" == "$RELEASE_VERSION" ]] || {
+  echo "GUI version $APP_VERSION differs from package release $RELEASE_VERSION" >&2
+  exit 1
+}
+PACKAGE_VERSION="${RELEASE_VERSION#v}"
+PACKAGE_VERSION="${PACKAGE_VERSION//-/.}"
+
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/meshcore-full-deb.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+SRC="$WORK/package-source"
+mkdir -p "$SRC"
+tar -xzf "$ARCHIVE" -C "$SRC"
+
+COMPANION="$SRC/bin/companion"
+GUI="$SRC/bin/meshcore-linux-lvgl-app"
 readelf -h "$COMPANION" | grep -Eq 'Machine:[[:space:]]+AArch64' || { echo "Companion is not AArch64" >&2; exit 1; }
 readelf -h "$GUI" | grep -Eq 'Machine:[[:space:]]+AArch64' || { echo "GUI is not AArch64" >&2; exit 1; }
+grep -aFq -- "$RELEASE_VERSION" "$GUI" || { echo "GUI About screen version is missing from binary" >&2; exit 1; }
 
-install -m 0755 "$COMPANION" "$ROOT/usr/lib/meshcore-companion/companion"
-install -m 0755 "$WORK/bin/meshcore-linux-lvgl-app" \
-  "$ROOT/usr/share/APPLaunch/bin/meshcore-companion-gui"
-install -m 0755 "$WORK/packaging/cardputer-zero/companion-lifecycle.sh" \
-  "$ROOT/usr/lib/meshcore-companion/packaging/cardputer-zero/companion-lifecycle.sh"
-install -m 0644 "$WORK/packaging/systemd/user/meshcore-companion.service" \
-  "$ROOT/usr/lib/meshcore-companion/packaging/systemd/user/meshcore-companion.service"
-install -m 0644 "$WORK/packaging/systemd/user/meshcore-companion.service" \
-  "$ROOT/usr/lib/systemd/user/meshcore-companion.service"
-install -m 0644 "$WORK/platform/linux/app/meshcore-native-linux.png" \
-  "$ROOT/usr/share/APPLaunch/share/images/meshcore-companion.png"
+PKG="$WORK/pkg"
+mkdir -p "$PKG/DEBIAN" "$PKG/usr/lib/meshcore-companion/packaging/cardputer-zero" \
+  "$PKG/usr/lib/meshcore-companion/packaging/systemd/user" \
+  "$PKG/usr/lib/systemd/system" "$PKG/usr/share/APPLaunch/applications" \
+  "$PKG/usr/share/APPLaunch/bin" "$PKG/usr/share/APPLaunch/share/images" \
+  "$PKG/usr/share/doc/meshcore-companion/licenses" "$PKG/var/lib/meshcore-companion"
+
+install -m 0755 "$COMPANION" "$PKG/usr/lib/meshcore-companion/companion"
+install -m 0755 "$SRC/bin/meshcore-linux-lvgl-app" \
+  "$PKG/usr/share/APPLaunch/bin/meshcore-companion-gui"
+install -m 0755 "$ROOT_DIR/packaging/cardputer-zero-deb/companion-user-launch" \
+  "$PKG/usr/lib/meshcore-companion/companion-user-launch"
+install -m 0755 "$ROOT_DIR/packaging/cardputer-zero/companion-lifecycle.sh" \
+  "$PKG/usr/lib/meshcore-companion/packaging/cardputer-zero/companion-lifecycle.sh"
+install -m 0644 "$ROOT_DIR/packaging/systemd/user/meshcore-companion.service" \
+  "$PKG/usr/lib/meshcore-companion/packaging/systemd/user/meshcore-companion.service"
+install -m 0644 "$ROOT_DIR/packaging/systemd/system/meshcore-companion@.service" \
+  "$PKG/usr/lib/systemd/system/meshcore-companion@.service"
+
+install -m 0644 "$ROOT_DIR/platform/linux/app/meshcore-native-linux.png" \
+  "$PKG/usr/share/APPLaunch/share/images/meshcore-companion.png"
 sed \
   -e 's#^Exec=.*#Exec=/usr/share/APPLaunch/bin/meshcore-companion-gui --fbdev /dev/fb0 --input /dev/input/cardputer-zero-internal --host 127.0.0.1 --port 5000#' \
   -e 's#^Icon=.*#Icon=share/images/meshcore-companion.png#' \
-  "$WORK/platform/linux/app/meshcore.desktop" \
-  > "$ROOT/usr/share/APPLaunch/applications/meshcore-companion.desktop"
-cp -a "$WORK/licenses/." "$ROOT/usr/share/doc/meshcore-companion/licenses/"
-find "$ROOT" -type d -exec chmod 0755 {} +
-find "$ROOT/usr/share/doc/meshcore-companion/licenses" -type f -exec chmod 0644 {} +
-install -m 0644 "$WORK/README.md" "$ROOT/usr/share/doc/meshcore-companion/README"
-install -m 0644 "$WORK/RELEASE-MANIFEST.txt" \
-  "$ROOT/usr/share/doc/meshcore-companion/RELEASE-MANIFEST.txt"
-install -m 0755 "$(dirname "$0")/postinst" "$ROOT/DEBIAN/postinst"
-sed -i "s/@MESHCORE_RELEASE_VERSION@/$RELEASE_VERSION/" "$ROOT/DEBIAN/postinst"
-install -m 0755 "$(dirname "$0")/prerm" "$ROOT/DEBIAN/prerm"
-install -m 0644 "$(dirname "$0")/control" "$ROOT/DEBIAN/control"
+  "$ROOT_DIR/platform/linux/app/meshcore.desktop" \
+  > "$PKG/usr/share/APPLaunch/applications/meshcore-companion.desktop"
+cp -a "$SRC/licenses/." "$PKG/usr/share/doc/meshcore-companion/licenses/"
+install -m 0644 "$SRC/README.md" "$PKG/usr/share/doc/meshcore-companion/README"
+install -m 0644 "$SRC/RELEASE-MANIFEST.txt" \
+  "$PKG/usr/share/doc/meshcore-companion/RELEASE-MANIFEST.txt"
 
-sed -i "s/^Version: .*/Version: $PACKAGE_VERSION/" "$ROOT/DEBIAN/control"
+install -m 0755 "$ROOT_DIR/packaging/cardputer-zero-deb/postinst" "$PKG/DEBIAN/postinst"
+sed -i "s/@MESHCORE_RELEASE_VERSION@/${RELEASE_VERSION#v}/g" "$PKG/DEBIAN/postinst"
+install -m 0755 "$ROOT_DIR/packaging/cardputer-zero-deb/prerm" "$PKG/DEBIAN/prerm"
+install -m 0644 "$ROOT_DIR/packaging/cardputer-zero-deb/control" "$PKG/DEBIAN/control"
+sed -i "s/^Version: .*/Version: $PACKAGE_VERSION/" "$PKG/DEBIAN/control"
+
+find "$PKG" -type d -exec chmod 0755 {} +
+find "$PKG/usr/share/doc/meshcore-companion/licenses" -type f -exec chmod 0644 {} +
+chmod 0755 "$PKG/DEBIAN/postinst" "$PKG/DEBIAN/prerm"
+
 mkdir -p "$OUTPUT"
-dpkg-deb --root-owner-group --build "$ROOT" \
-  "$OUTPUT/meshcore-companion_${PACKAGE_VERSION}_arm64.deb"
-sha256sum "$OUTPUT/meshcore-companion_${PACKAGE_VERSION}_arm64.deb"
+DEB="$OUTPUT/meshcore-companion_${PACKAGE_VERSION}_arm64.deb"
+dpkg-deb --root-owner-group --build "$PKG" "$DEB"
+sha256sum "$DEB"

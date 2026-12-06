@@ -9,7 +9,9 @@ enum class UserServiceAction { None, Start, Stop, Enable, Disable };
 
 class UserServiceControl {
  public:
-  explicit UserServiceControl(std::string systemctl_path = "/usr/bin/systemctl");
+  explicit UserServiceControl(std::string systemctl_path = "/usr/bin/systemctl",
+                              bool system_service_mode = false,
+                              std::string sudo_path = "/usr/bin/sudo");
   ~UserServiceControl();
   UserServiceControl(const UserServiceControl&) = delete;
   UserServiceControl& operator=(const UserServiceControl&) = delete;
@@ -29,8 +31,11 @@ class UserServiceControl {
   int child_ = -1;
   int output_fd_ = -1;
   bool child_is_query_ = false;
+  bool system_service_mode_ = false;
   std::string output_;
+  std::string unit_name_ = "meshcore-companion.service";
   std::string systemctl_path_;
+  std::string sudo_path_;
   std::string message_ = "Checking Companion service";
   UserServiceState state_ = UserServiceState::Unknown;
   bool autostart_ = false;

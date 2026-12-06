@@ -2,6 +2,7 @@
 
 #include <cerrno>
 #include <fcntl.h>
+#include <pwd.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -21,8 +22,16 @@ const char* verb(UserServiceAction action) {
 }
 }
 
-UserServiceControl::UserServiceControl(std::string systemctl_path)
-    : systemctl_path_(std::move(systemctl_path)) {}
+UserServiceControl::UserServiceControl(std::string systemctl_path, bool system_service_mode,
+                                       std::string sudo_path)
+    : sudo_path_(std::move(sudo_path)), systemctl_path_(std::move(systemctl_path)) {
+  system_service_mode_ = system_service_mode ||
+      access("/usr/lib/systemd/system/meshcore-companion@.service", R_OK) == 0;
+  if (system_service_mode_) {
+    const struct passwd* user = getpwuid(getuid());
+    if (user && user->pw_name) unit_name_ = std::string("meshcore-companion@") + user->pw_name + ".service";
+  }
+}
 
 UserServiceControl::~UserServiceControl() {
   if (output_fd_ >= 0) close(output_fd_);
@@ -47,12 +56,28 @@ bool UserServiceControl::spawn(const char* operation, bool query, std::string& e
     dup2(pipefd[1], STDERR_FILENO);
     close(pipefd[0]); close(pipefd[1]);
     if (query) {
+      if (system_service_mode_) {
+        char* const argv[] = {const_cast<char*>(systemctl_path_.c_str()),
+            const_cast<char*>("show"), const_cast<char*>("--property=LoadState"),
+            const_cast<char*>("--property=ActiveState"),
+            const_cast<char*>("--property=UnitFileState"), const_cast<char*>("--value"),
+            const_cast<char*>(unit_name_.c_str()), nullptr};
+        execv(argv[0], argv);
+      }
       char* const argv[] = {const_cast<char*>(systemctl_path_.c_str()), const_cast<char*>("--user"),
           const_cast<char*>("show"), const_cast<char*>("--property=ActiveState"),
           const_cast<char*>("--property=UnitFileState"), const_cast<char*>("--value"),
           const_cast<char*>(kUnit), nullptr};
       execv(argv[0], argv);
     } else {
+      if (system_service_mode_) {
+        // Use non-interactive sudo for this fixed per-user system unit only.
+        // Never start a parallel user unit or accept arbitrary UI arguments.
+        char* const argv[] = {const_cast<char*>(sudo_path_.c_str()), const_cast<char*>("-n"),
+            const_cast<char*>(systemctl_path_.c_str()), const_cast<char*>(operation),
+            const_cast<char*>(unit_name_.c_str()), nullptr};
+        execv(argv[0], argv);
+      }
       char* const argv[] = {const_cast<char*>(systemctl_path_.c_str()), const_cast<char*>("--user"),
           const_cast<char*>(operation), const_cast<char*>(kUnit), nullptr};
       execv(argv[0], argv);
@@ -96,13 +121,17 @@ void UserServiceControl::finishChild() {
   child_ = -1;
   if (output_fd_ >= 0) { close(output_fd_); output_fd_ = -1; }
   if (child_is_query_) {
+    std::string fields[3];
     size_t begin = 0;
-    const size_t end = output_.find('\n');
-    const std::string active = output_.substr(begin, end == std::string::npos ? end : end - begin);
-    begin = end == std::string::npos ? output_.size() : end + 1;
-    const size_t end2 = output_.find('\n', begin);
-    const std::string enabled = output_.substr(begin, end2 == std::string::npos ? end2 : end2 - begin);
-    if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
+    for (auto& field : fields) {
+      const size_t end = output_.find('\n', begin);
+      field = output_.substr(begin, end == std::string::npos ? end : end - begin);
+      begin = end == std::string::npos ? output_.size() : end + 1;
+    }
+    const std::string& active = system_service_mode_ ? fields[1] : fields[0];
+    const std::string& enabled = system_service_mode_ ? fields[2] : fields[1];
+    const bool loaded = !system_service_mode_ || fields[0] == "loaded";
+    if (WIFEXITED(status) && WEXITSTATUS(status) == 0 && loaded) {
       state_ = active == "active" ? UserServiceState::Active :
                active == "activating" ? UserServiceState::Activating :
                active == "deactivating" ? UserServiceState::Deactivating :
@@ -118,7 +147,8 @@ void UserServiceControl::finishChild() {
     }
   } else if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
     message_ = output_.empty() ? "Service operation failed" : output_;
-    state_ = UserServiceState::Failed;
+    // A control-command failure does not prove that the service itself failed.
+    state_ = system_service_mode_ ? UserServiceState::Unknown : UserServiceState::Failed;
   } else {
     message_ = "Service setting updated";
   }

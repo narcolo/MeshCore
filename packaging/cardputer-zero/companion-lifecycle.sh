@@ -59,6 +59,12 @@ install_release() {
 }
 
 case "${1:-}" in
+  install-binary)
+    # AppStore installs and owns the system unit. This operation only stages
+    # the versioned Companion executable before postinst starts that unit.
+    [[ $# == 3 ]] || die "usage: $0 install-binary ARM64_BINARY VERSION"
+    install_release "$2" "$3"
+    ;;
   install)
     [[ $# == 3 ]] || die "usage: $0 install ARM64_BINARY VERSION"
     [[ ! -e "$UNIT_FILE" ]] || die "unit already exists; use upgrade"

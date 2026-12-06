@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 077
 
 PKG_ROOT="${MESHCORE_PACKAGE_ROOT:-}"
 ROOT="${PKG_ROOT}/usr/lib/meshcore-companion"
 STATE_ROOT="${PKG_ROOT}/var/lib/meshcore-companion"
 LIFECYCLE="$ROOT/packaging/cardputer-zero/companion-lifecycle.sh"
-VERSION="${MESHCORE_DEB_VERSION:-@MESHCORE_RELEASE_VERSION@}"
+VERSION="@MESHCORE_RELEASE_VERSION@"
 SYSTEMCTL="${MESHCORE_SYSTEMCTL:-/usr/bin/systemctl}"
-LOGINCTL="${MESHCORE_LOGINCTL:-/usr/bin/loginctl}"
+PGREP="${MESHCORE_PGREP:-pgrep}"
 APP_LAUNCH_ROOT="${MESHCORE_APP_LAUNCH_ROOT:-/usr/share/APPLaunch}"
 
 die() { echo "meshcore-companion postinst: $*" >&2; exit 1; }
@@ -39,35 +40,81 @@ USER_UID="$(cut -d: -f3 <<<"$PASSWD_ENTRY")"
 USER_HOME="$(cut -d: -f6 <<<"$PASSWD_ENTRY")"
 if [[ -n "${MESHCORE_PACKAGE_TEST_HOME:-}" ]]; then USER_HOME="$MESHCORE_PACKAGE_TEST_HOME"; fi
 [[ "$USER_UID" -ge 1000 && -d "$USER_HOME" ]] || die "invalid non-root user home for $USER_NAME"
+RUNTIME="$USER_HOME/meshcore-native-linux-test/real-radio-ble-rxdiag"
+RELEASES="$USER_HOME/.local/lib/meshcore-companion/releases"
+USER_UNIT="$USER_HOME/.config/systemd/user/meshcore-companion.service"
 USER_RUNTIME="/run/user/$USER_UID"
+SYSTEM_UNIT="meshcore-companion@${USER_NAME}.service"
+PREVIOUS_RELEASE=""
+if [[ -L "$RELEASES/current" ]]; then PREVIOUS_RELEASE="$(readlink -f "$RELEASES/current")"; fi
+LEGACY_UNIT_BACKUP=""
+if [[ -f "$USER_UNIT" ]]; then
+  LEGACY_UNIT_BACKUP="$(mktemp "${TMPDIR:-/tmp}/meshcore-user-unit.XXXXXX")"
+  cp -p "$USER_UNIT" "$LEGACY_UNIT_BACKUP"
+fi
 
 run_user() {
-  local command=(env HOME="$USER_HOME" USER="$USER_NAME" LOGNAME="$USER_NAME")
-  command+=(
-    XDG_RUNTIME_DIR="$USER_RUNTIME" DBUS_SESSION_BUS_ADDRESS="unix:path=$USER_RUNTIME/bus" \
-    MESHCORE_INSTALL_HOME="$USER_HOME" \
-    MESHCORE_RUNTIME_DIR="$USER_HOME/meshcore-native-linux-test/real-radio-ble-rxdiag" \
-    MESHCORE_RELEASES_DIR="$USER_HOME/.local/lib/meshcore-companion/releases" \
-    MESHCORE_UNIT_FILE="$USER_HOME/.config/systemd/user/meshcore-companion.service" \
-    MESHCORE_SYSTEMCTL="$SYSTEMCTL" MESHCORE_PGREP="${MESHCORE_PGREP:-pgrep}" \
-  )
-  if [[ "$(id -un)" == "$USER_NAME" ]]; then "${command[@]}" "$@"; else runuser -u "$USER_NAME" -- "${command[@]}" "$@"; fi
+  local user_env=(env HOME="$USER_HOME" USER="$USER_NAME" LOGNAME="$USER_NAME"
+    XDG_RUNTIME_DIR="$USER_RUNTIME" DBUS_SESSION_BUS_ADDRESS="unix:path=$USER_RUNTIME/bus")
+  if [[ "$(id -un)" == "$USER_NAME" ]]; then
+    "${user_env[@]}" "$@"
+  else
+    runuser -u "$USER_NAME" -- "${user_env[@]}" "$@"
+  fi
 }
 
-UNIT="$USER_HOME/.config/systemd/user/meshcore-companion.service"
-was_active=0
-service_started=0
-[[ -f "$UNIT" ]] && run_user "$SYSTEMCTL" --user is-active --quiet meshcore-companion.service && was_active=1
-if (( was_active )); then run_user "$SYSTEMCTL" --user stop meshcore-companion.service; fi
+installed_previously=0
+[[ -s "$STATE_ROOT/installed-user" ]] && installed_previously=1
+was_user_active=0
+was_user_enabled=0
+[[ -f "$USER_UNIT" ]] && run_user "$SYSTEMCTL" --user is-active --quiet meshcore-companion.service && was_user_active=1
+[[ -f "$USER_UNIT" ]] && run_user "$SYSTEMCTL" --user is-enabled --quiet meshcore-companion.service && was_user_enabled=1
+if (( was_user_active )); then run_user "$SYSTEMCTL" --user stop meshcore-companion.service; fi
+was_system_active=0
+was_system_enabled=0
+"$SYSTEMCTL" is-active --quiet "$SYSTEM_UNIT" && was_system_active=1
+"$SYSTEMCTL" is-enabled --quiet "$SYSTEM_UNIT" && was_system_enabled=1
+if (( was_system_active )); then "$SYSTEMCTL" stop "$SYSTEM_UNIT"; fi
 
-restore_service_on_error() {
+restore_old_service_on_error() {
   result=$?
-  if (( was_active && ! service_started )); then
+  # Never leave the newly staged service running alongside its predecessor.
+  "$SYSTEMCTL" stop "$SYSTEM_UNIT" >/dev/null 2>&1 || true
+  if [[ -n "$PREVIOUS_RELEASE" && -x "$PREVIOUS_RELEASE/companion" ]]; then
+    ln -sfn "$PREVIOUS_RELEASE" "$RELEASES/current.rollback"
+    mv -Tf "$RELEASES/current.rollback" "$RELEASES/current"
+  elif [[ -L "$RELEASES/current" ]]; then
+    rm -f "$RELEASES/current"
+  fi
+  if [[ -n "$LEGACY_UNIT_BACKUP" && ! -e "$USER_UNIT" ]]; then
+    install -d -o "$USER_NAME" -g "$(id -gn "$USER_NAME")" -m 0755 "$(dirname "$USER_UNIT")"
+    install -o "$USER_NAME" -g "$(id -gn "$USER_NAME")" -m 0644 "$LEGACY_UNIT_BACKUP" "$USER_UNIT"
+  fi
+  if (( was_system_enabled )); then "$SYSTEMCTL" enable "$SYSTEM_UNIT" || true
+  else "$SYSTEMCTL" disable "$SYSTEM_UNIT" >/dev/null 2>&1 || true; fi
+  "$SYSTEMCTL" daemon-reload || true
+  if (( was_user_enabled )); then
+    run_user "$SYSTEMCTL" --user enable meshcore-companion.service || true
+  else
+    run_user "$SYSTEMCTL" --user disable meshcore-companion.service >/dev/null 2>&1 || true
+  fi
+  run_user "$SYSTEMCTL" --user daemon-reload || true
+  if (( was_user_active )); then
     run_user "$SYSTEMCTL" --user start meshcore-companion.service || true
   fi
+  if (( was_system_active )); then
+    "$SYSTEMCTL" start "$SYSTEM_UNIT" || true
+  fi
+  [[ -z "$LEGACY_UNIT_BACKUP" ]] || rm -f "$LEGACY_UNIT_BACKUP"
   exit "$result"
 }
-trap restore_service_on_error EXIT
+trap restore_old_service_on_error EXIT
+
+# Never silently create a second radio owner: after stopping the former unit,
+# any surviving companion must be investigated before this install continues.
+if "$PGREP" -x companion >/dev/null 2>&1; then
+  die "an unmanaged Companion process remains after stopping the previous service"
+fi
 
 backup_root="$USER_HOME/.local/backups/meshcore-companion"
 backup="$backup_root/deb-install-$(date -u +%Y%m%dT%H%M%SZ)"
@@ -81,10 +128,8 @@ if [[ -d "$USER_HOME/meshcore-native-linux-test/real-radio-ble-rxdiag/sim_data" 
   run_user tar --acls --xattrs --numeric-owner -cpf "$backup/sim_data.tar" \
     -C "$USER_HOME/meshcore-native-linux-test/real-radio-ble-rxdiag" sim_data
   chown "$USER_NAME:$(id -gn "$USER_NAME")" "$backup/sim_data.tar"
-  chmod 0600 "$backup/sim_data.tar"
   sha256sum "$backup/sim_data.tar" > "$backup/sim_data.tar.sha256"
   chown "$USER_NAME:$(id -gn "$USER_NAME")" "$backup/sim_data.tar.sha256"
-  chmod 0600 "$backup/sim_data.tar.sha256"
   sha256sum -c "$backup/sim_data.tar.sha256"
 fi
 
@@ -102,35 +147,57 @@ if [[ -d "$history" ]]; then
     run_user tar --acls --xattrs --numeric-owner -cpf "$backup/gui-message-history.tar" \
       -C "$history" "${histories[@]##*/}"
     chown "$USER_NAME:$(id -gn "$USER_NAME")" "$backup/gui-message-history.tar"
-    chmod 0600 "$backup/gui-message-history.tar"
     sha256sum "$backup/gui-message-history.tar" > "$backup/gui-message-history.tar.sha256"
     chown "$USER_NAME:$(id -gn "$USER_NAME")" "$backup/gui-message-history.tar.sha256"
-    chmod 0600 "$backup/gui-message-history.tar.sha256"
     sha256sum -c "$backup/gui-message-history.tar.sha256"
   fi
 fi
 
-if [[ -f "$UNIT" ]]; then
-  run_user env MESHCORE_PACKAGE_ROOT="$PKG_ROOT" "$LIFECYCLE" upgrade \
-    "$ROOT/companion" "$VERSION"
-  if (( was_active )); then
-    run_user "$SYSTEMCTL" --user start meshcore-companion.service
-    service_started=1
-  fi
+# Stage the binary without starting a per-user service, then install and enable
+# the system unit. The service itself runs as the selected desktop user.
+install -d -o "$USER_NAME" -g "$(id -gn "$USER_NAME")" -m 0755 "$RUNTIME" "$RELEASES"
+run_user env MESHCORE_INSTALL_HOME="$USER_HOME" \
+  MESHCORE_RUNTIME_DIR="$RUNTIME" \
+  MESHCORE_RELEASES_DIR="$RELEASES" \
+  MESHCORE_UNIT_FILE="$USER_UNIT" \
+  MESHCORE_SYSTEMCTL=/bin/false MESHCORE_PGREP=/bin/false \
+  "$LIFECYCLE" install-binary "$ROOT/companion" "$VERSION"
+"$SYSTEMCTL" daemon-reload
+if (( ! installed_previously )); then
+  # First install starts immediately and at boot.
+  "$SYSTEMCTL" enable "$SYSTEM_UNIT"
+  "$SYSTEMCTL" start "$SYSTEM_UNIT"
 else
-  run_user env MESHCORE_PACKAGE_ROOT="$PKG_ROOT" "$LIFECYCLE" install \
-    "$ROOT/companion" "$VERSION"
-  "$LOGINCTL" enable-linger "$USER_NAME"
-  service_started=1
+  # An upgrade preserves the user's previous run and boot-start choices.
+  if (( was_system_enabled || was_user_enabled )); then
+    "$SYSTEMCTL" enable "$SYSTEM_UNIT"
+  else
+    "$SYSTEMCTL" disable "$SYSTEM_UNIT" || true
+  fi
+  if (( was_system_active || was_user_active )); then
+    "$SYSTEMCTL" start "$SYSTEM_UNIT"
+  fi
+fi
+if (( was_system_active || was_user_active || ! installed_previously )); then
+  "$SYSTEMCTL" --no-pager --full status "$SYSTEM_UNIT"
+fi
+# Retire the old per-user unit only after the system unit is running.
+if [[ -f "$USER_UNIT" ]]; then
+  run_user "$SYSTEMCTL" --user disable meshcore-companion.service
+  rm -f "$USER_UNIT"
+  run_user "$SYSTEMCTL" --user daemon-reload
 fi
 
 install -d -m 0755 "$STATE_ROOT"
+install -m 0644 /dev/null "$STATE_ROOT/installed-user"
 printf '%s\n' "$USER_NAME" > "$STATE_ROOT/installed-user"
-chmod 0644 "$STATE_ROOT/installed-user"
 legacy_desktop="$APP_LAUNCH_ROOT/applications/meshcore.desktop"
 if [[ -f "$legacy_desktop" ]] && grep -qx 'Name=MeshCore' "$legacy_desktop" && \
    grep -q 'meshcore-linux-lvgl-app' "$legacy_desktop"; then
   rm -f "$legacy_desktop"
 fi
 trap - EXIT
-echo "MeshCore Companion installed for $USER_NAME; AppLaunch entry and icon are installed."
+[[ -z "$LEGACY_UNIT_BACKUP" ]] || rm -f "$LEGACY_UNIT_BACKUP"
+if "$SYSTEMCTL" is-active --quiet "$SYSTEM_UNIT"; then service_state=running; else service_state=stopped; fi
+if "$SYSTEMCTL" is-enabled --quiet "$SYSTEM_UNIT"; then boot_state=enabled; else boot_state=disabled; fi
+echo "MeshCore Companion system service installed for $USER_NAME; service $service_state, start on boot $boot_state. AppLaunch entry and icon are installed."

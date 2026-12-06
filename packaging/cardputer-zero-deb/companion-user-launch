@@ -1,0 +1,22 @@
+#!/bin/sh
+set -eu
+
+user="${1:?systemd instance user is required}"
+[ "$(id -un)" = "$user" ] || {
+  echo "Companion launcher user mismatch" >&2
+  exit 1
+}
+passwd_entry="$(getent passwd "$user")"
+uid="$(printf '%s\n' "$passwd_entry" | cut -d: -f3)"
+home="$(printf '%s\n' "$passwd_entry" | cut -d: -f6)"
+[ -n "$uid" ] && [ -n "$home" ] || {
+  echo "Companion launcher could not resolve the service account" >&2
+  exit 1
+}
+
+export HOME="$home"
+export USER="$user"
+export LOGNAME="$user"
+export XDG_RUNTIME_DIR="/run/user/$uid"
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+exec "$home/.local/lib/meshcore-companion/releases/current/companion"

@@ -4,7 +4,7 @@ Section: comm
 Priority: optional
 Architecture: arm64
 Maintainer: MeshCore Cardputer Zero Contributors <meshcore-cardputer-zero@users.noreply.github.com>
-Depends: systemd, bash, coreutils, tar, util-linux, procps
+Depends: systemd, sudo, bash, coreutils, tar, util-linux, procps
 Description: MeshCore Companion and LVGL app for Cardputer Zero
  Native ARM64 MeshCore Companion service and keyboard-first LVGL GUI.
  The package installs an AppLaunch entry and preserves the user's Companion

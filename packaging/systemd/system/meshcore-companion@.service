@@ -1,0 +1,25 @@
+[Unit]
+Description=MeshCore Companion for Cardputer Zero (%i)
+StartLimitIntervalSec=60
+StartLimitBurst=3
+After=local-fs.target
+
+[Service]
+Type=simple
+User=%i
+WorkingDirectory=/home/%i/meshcore-native-linux-test/real-radio-ble-rxdiag
+Environment=HOME=/home/%i
+Environment=MESHCORE_TCP_BIND=127.0.0.1
+Environment=MESHCORE_TCP_PORT=5000
+ExecStart=/usr/lib/meshcore-companion/companion-user-launch %i
+Restart=on-failure
+RestartSec=3
+RestartPreventExitStatus=75
+TimeoutStopSec=15
+KillMode=control-group
+UMask=0002
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
