@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cassert>
 #include <chrono>
+#include <cmath>
 #include <deque>
 #include <functional>
 #include <thread>
@@ -54,6 +55,54 @@ static std::vector<uint8_t> sent(uint32_t ack, uint32_t timeout_ms) {
 }
 
 int main() {
+  // GNSS screen request is the read-only CLI diagnostic and the Companion
+  // reply is decoded as an asynchronous CLI event.
+  {
+    FakeTransport io; CompanionTools app(io); std::string error;
+    assert(app.requestGnssStatus(error));
+    assert(io.outgoing.size() == 1);
+    assert(io.outgoing[0] == std::vector<uint8_t>({66, 'g', 'p', 's', ' ', 'd', 'i', 'a', 'g'}));
+    const std::string reply = "req:0 enabled:1 available:1 state:valid sats:8 lat:51.466667 lon:-0.116667 age_ms:1250 error:none";
+    io.incoming.emplace_back(std::vector<uint8_t>{29});
+    io.incoming.back().insert(io.incoming.back().end(), reply.begin(), reply.end());
+    Event event;
+    assert(app.nextEvent(event, 0) && event.type == EventType::CliReply);
+    GnssStatus status;
+    assert(CompanionTools::decodeGnssStatus(event.frame, status, error));
+    assert(status.state == GnssFixState::FixValid && status.satellites_used == 8);
+    assert(status.latitude && std::abs(*status.latitude - 51.466667) < 0.000001);
+    assert(status.longitude && std::abs(*status.longitude + 0.116667) < 0.000001);
+    assert(status.fix_age_ms == 1250);
+    assert(status.enabled.has_value() && !*status.enabled);
+    assert(status.receiver_enabled.has_value() && *status.receiver_enabled);
+
+    assert(app.setGpsEnabled(true, error));
+    assert(io.outgoing.back() == std::vector<uint8_t>({66, 'g', 'p', 's', ' ', 'o', 'n'}));
+    assert(app.setGpsEnabled(false, error));
+    assert(io.outgoing.back() == std::vector<uint8_t>({66, 'g', 'p', 's', ' ', 'o', 'f', 'f'}));
+    assert(app.startGpsOneShot(error));
+    assert(io.outgoing.back() == std::vector<uint8_t>({66, 'g', 'p', 's', ' ', 'o', 'n', 'c', 'e'}));
+
+    const auto decode = [&](std::string text, GnssFixState expected) {
+      std::vector<uint8_t> frame{29};
+      frame.insert(frame.end(), text.begin(), text.end());
+      GnssStatus decoded;
+      std::string decode_error;
+      assert(CompanionTools::decodeGnssStatus(frame, decoded, decode_error));
+      assert(decoded.state == expected);
+    };
+    decode("req:0 available:0 state:unavailable sats:0 error:missing",
+           GnssFixState::ReceiverUnavailable);
+    decode("req:0 enabled:0 available:0 state:off sats:0 error:none",
+           GnssFixState::ReceiverOff);
+    decode("available:1 state:searching sats:5 error:none", GnssFixState::Searching);
+    decode("available:1 state:stale sats:5 lat:51.4 lon:-0.1 age_ms:6000 error:none",
+           GnssFixState::FixStale);
+    std::vector<uint8_t> malformed{29, 's', 't', 'a', 't', 'e', ':', 'v', 'a', 'l', 'i', 'd'};
+    GnssStatus ignored;
+    assert(!CompanionTools::decodeGnssStatus(malformed, ignored, error));
+  }
+
   // CMD_SEND_SELF_ADVERT mode byte maps to Flood/zero-hop, and RESP_CODE_OK
   // means the Companion accepted the request. Companion errors stay errors.
   {
@@ -67,6 +116,20 @@ int main() {
     io.incoming.push_back({1, 6});
     assert(!app.sendSelfAdvert(true, error) && error == "Companion error code 6");
     assert(io.outgoing.size() == 3 && io.outgoing.back() == std::vector<uint8_t>({7, 1}));
+    io.incoming.push_back({0});
+    assert(app.sendSelfAdvertWithLocation(true, std::nullopt, error));
+    assert(io.outgoing.back() == std::vector<uint8_t>({7, 1, 0x4c, 0}));
+    io.incoming.push_back({0});
+    assert(app.sendSelfAdvertWithLocation(false, std::make_pair(51.123456, -0.123456), error));
+    const int32_t lat_e6 = 51123456;
+    const int32_t lon_e6 = -123456;
+    std::vector<uint8_t> with_location{7, 0, 0x4c, 1};
+    for (int i = 0; i < 4; ++i) with_location.push_back(static_cast<uint8_t>(static_cast<uint32_t>(lat_e6) >> (8 * i)));
+    for (int i = 0; i < 4; ++i) with_location.push_back(static_cast<uint8_t>(static_cast<uint32_t>(lon_e6) >> (8 * i)));
+    assert(io.outgoing.back() == with_location);
+    const size_t before_invalid = io.outgoing.size();
+    assert(!app.sendSelfAdvertWithLocation(false, std::make_pair(91.0, 0.0), error));
+    assert(io.outgoing.size() == before_invalid);
   }
 
   // Official app-start then device-query negotiation sequence.

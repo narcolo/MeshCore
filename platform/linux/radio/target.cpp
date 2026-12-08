@@ -62,20 +62,10 @@ void restorePi4ioAndPower() {
 SimMainBoard board;
 CustomSX1262Wrapper radio_driver(g_sx1262, board);
 SimRTCClock rtc_clock;
-SimSensorManager sensors;
+platform_linux::radio::CapGpsSensorManager sensors;
 
 // Console output used by the Arduino compatibility helpers.
 SimSerialClass Serial;
-
-// Definitions for the Linux board and sensor interfaces.
-LocationProvider* SimSensorManager::getLocationProvider() { return &sim_location_provider(); }
-
-bool SimSensorManager::querySensors(uint8_t requester_permissions, CayenneLPP& telemetry) {
-  if ((requester_permissions & TELEM_PERM_LOCATION) && sim_location_provider().isValid()) {
-    telemetry.addGPS(TELEM_CHANNEL_SELF, (float)node_lat, (float)node_lon, (float)node_altitude);
-  }
-  return true;
-}
 
 // Initialize the HAT power rails, optional I2C expander, and SPI radio.
 bool radio_init() {

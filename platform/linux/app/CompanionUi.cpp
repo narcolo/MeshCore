@@ -10,6 +10,7 @@
 #include <cerrno>
 #include <chrono>
 #include <cctype>
+#include <cmath>
 #include <cstring>
 #include <ctime>
 #include <fcntl.h>
@@ -19,6 +20,7 @@
 #include <unistd.h>
 #include <sys/random.h>
 #include <tuple>
+#include <string_view>
 
 namespace meshcore_linux {
 namespace {
@@ -577,6 +579,8 @@ const UiMessage& CompanionUi::messageAt(size_t message_index) const {
 void CompanionUi::invalidateMessagePage(){message_page_key_.clear();message_page_cache_.clear();message_page_start_=0;}
 
 void CompanionUi::setConnectionError(const std::string& error) {
+  if (share_active_) cancelSharePosition("share.connection_lost");
+  if (advert_location_active_) cancelAdvertLocation();
   const size_t detail = error.rfind(": ");
   std::string status = detail == std::string::npos ? error : error.substr(detail + 2);
   if (status.empty()) status = "Connection failed";
@@ -769,8 +773,15 @@ void CompanionUi::setStatus(const std::string& status) {
 void CompanionUi::updateStatusHeader(bool companion_ready) {
   const bool changed = companion_ready_ != companion_ready;
   companion_ready_ = companion_ready;
+  if (changed && !companion_ready_ && share_active_)
+    cancelSharePosition("share.connection_lost");
+  if (changed && !companion_ready_ && advert_location_active_)
+    cancelAdvertLocation();
   if (status_header_) status_header_->pollDeviceStatus(companion_ready);
-  if (changed && screen_ == UiScreen::Service) render();
+  if (changed && screen_ == UiScreen::Service) {
+    if (companion_ready) requestSetupGpsStatus();
+    render();
+  }
 }
 
 void CompanionUi::setStatusHeaderForTest(const CompactStatusSnapshot& snapshot) {
@@ -863,6 +874,7 @@ void CompanionUi::key(UiKey key_value) {
     service_overlay_ = true;
     screen_ = UiScreen::Service;
     service_selection_ = 0;
+    requestSetupGpsStatus();
     render();
     return;
   }
@@ -960,7 +972,7 @@ void CompanionUi::key(UiKey key_value) {
     return;
   }
   if ((screen_ == UiScreen::Channels || screen_ == UiScreen::Contacts ||
-       screen_ == UiScreen::Tools || screen_ == UiScreen::Service) &&
+      screen_ == UiScreen::Tools || screen_ == UiScreen::Service) &&
       (key_value == UiKey::Left || key_value == UiKey::Right)) {
     const UiScreen tabs[] = {UiScreen::Channels, UiScreen::Contacts, UiScreen::Tools, UiScreen::Service};
     auto current = std::find(std::begin(tabs), std::end(tabs), screen_);
@@ -969,7 +981,10 @@ void CompanionUi::key(UiKey key_value) {
                                      : (index + std::size(tabs) - 1) % std::size(tabs);
     screen_ = tabs[index];
     service_overlay_ = false;
-    if (screen_ == UiScreen::Service) return_screen_ = UiScreen::Channels;
+    if (screen_ == UiScreen::Service) {
+      return_screen_ = UiScreen::Channels;
+      requestSetupGpsStatus();
+    }
     render();
     return;
   }
@@ -979,24 +994,101 @@ void CompanionUi::key(UiKey key_value) {
       if (tools_selection_ == 2) {
         tools_result_key_.clear();
         startRepeaterDiscovery();
-      } else {
-        std::string error;
-        const bool flood = tools_selection_ == 0;
-        const bool accepted = companion_.sendSelfAdvert(flood, error);
-        tools_result_key_ = accepted
-            ? (flood ? "tools.flood_accepted" : "tools.zero_accepted")
-            : "tools.advert_error";
-        tools_result_error_ = !accepted;
+      } else if (tools_selection_ == 3) {
+        gnss_status_.reset();
+        gnss_status_error_.clear();
+        gnss_next_refresh_ = std::chrono::steady_clock::now();
+        screen_ = UiScreen::GnssStatus;
         render();
+        requestGnssStatus();
+      } else if (tools_selection_ == 4) {
+        beginSharePosition();
+      } else {
+        beginAdvertLocationChoice(tools_selection_ == 0);
       }
       return;
     }
     if (key_value == UiKey::Up || key_value == UiKey::Down) {
       tools_selection_ = key_value == UiKey::Up
-          ? (tools_selection_ + 2) % 3 : (tools_selection_ + 1) % 3;
+          ? (tools_selection_ + 4) % 5 : (tools_selection_ + 1) % 5;
       tools_result_key_.clear();
       tools_result_error_ = false;
       render();
+    }
+    return;
+  }
+  if (screen_ == UiScreen::AdvertLocationChoice) {
+    if (key_value == UiKey::Back) { screen_ = UiScreen::Tools; render(); return; }
+    if (key_value == UiKey::Up || key_value == UiKey::Down) {
+      advert_location_selection_ = key_value == UiKey::Up
+          ? (advert_location_selection_ + 2) % 3
+          : (advert_location_selection_ + 1) % 3;
+      render();
+    } else if (key_value == UiKey::Enter) {
+      chooseAdvertLocationOption();
+    }
+    return;
+  }
+  if (screen_ == UiScreen::AdvertLocationWaiting) {
+    if (key_value == UiKey::Back) cancelAdvertLocation();
+    return;
+  }
+  if (screen_ == UiScreen::AdvertLocationFallback) {
+    if (key_value == UiKey::Back) { screen_ = UiScreen::Tools; render(); return; }
+    if (key_value == UiKey::Up || key_value == UiKey::Down) {
+      advert_fallback_selection_ = advert_fallback_selection_ == 0 ? 1 : 0;
+      render();
+    } else if (key_value == UiKey::Enter) {
+      if (advert_fallback_selection_ == 0) {
+        sendAdvertWithLocation(std::nullopt);
+      } else {
+        screen_ = UiScreen::Tools;
+        render();
+      }
+    }
+    return;
+  }
+  if (screen_ == UiScreen::SharePositionDestinations) {
+    if (key_value == UiKey::Back) { screen_ = UiScreen::Tools; render(); return; }
+    if (share_destinations_.empty()) return;
+    if (key_value == UiKey::Up || key_value == UiKey::Down) {
+      share_destination_selection_ = key_value == UiKey::Up
+          ? (share_destination_selection_ + share_destinations_.size() - 1) % share_destinations_.size()
+          : (share_destination_selection_ + 1) % share_destinations_.size();
+      share_destination_offset_ = offsetForVisibleSelection(share_destination_selection_,
+          share_destination_offset_, share_destinations_.size(), 4);
+      render();
+    } else if (key_value == UiKey::Enter) chooseShareDestination();
+    return;
+  }
+  if (screen_ == UiScreen::SharePositionConfirm) {
+    if (key_value == UiKey::Back) { screen_ = UiScreen::SharePositionDestinations; render(); return; }
+    if (key_value == UiKey::Up || key_value == UiKey::Down) {
+      share_confirm_selection_ = key_value == UiKey::Up ? 0 : 1;
+      render();
+    } else if (key_value == UiKey::Enter) {
+      if (share_confirm_selection_ == 0) confirmSharePosition();
+      else { screen_ = UiScreen::Tools; render(); }
+    }
+    return;
+  }
+  if (screen_ == UiScreen::SharePositionWaiting) {
+    if (key_value == UiKey::Back) cancelSharePosition("share.cancelled", false);
+    return;
+  }
+  if (screen_ == UiScreen::SharePositionResult) {
+    if (key_value == UiKey::Back || key_value == UiKey::Enter) {
+      screen_ = UiScreen::Tools;
+      render();
+    }
+    return;
+  }
+  if (screen_ == UiScreen::GnssStatus) {
+    if (key_value == UiKey::Back) {
+      screen_ = UiScreen::Tools;
+      render();
+    } else if (key_value == UiKey::Refresh && !gnss_request_pending_) {
+      requestGnssStatus();
     }
     return;
   }
@@ -1029,10 +1121,10 @@ void CompanionUi::key(UiKey key_value) {
       return;
     }
     if (key_value == UiKey::Up) {
-      service_selection_ = service_selection_ == 0 ? 6 : service_selection_ - 1;
+      service_selection_ = service_selection_ == 0 ? 7 : service_selection_ - 1;
       render();
     } else if (key_value == UiKey::Down) {
-      service_selection_ = (service_selection_ + 1) % 7;
+      service_selection_ = (service_selection_ + 1) % 8;
       render();
     } else if (key_value == UiKey::Enter && !service_controls_busy_) {
       if (service_selection_ == 0)
@@ -1049,16 +1141,18 @@ void CompanionUi::key(UiKey key_value) {
         display_sleep_timeout_changed_ = true;
         render();
       } else if (service_selection_ == 3) {
+        toggleSetupGps();
+      } else if (service_selection_ == 4) {
         keyboard_layout_selection_ = keyboard_layout_ == KeyboardLayout::PolishProgrammer ? 1 : 0;
         keyboard_layout_status_.clear();
         screen_ = UiScreen::KeyboardSettings;
         render();
-      } else if (service_selection_ == 4) {
+      } else if (service_selection_ == 5) {
         language_selection_ = uiLanguageIndex(language_);
         language_status_.clear();
         screen_ = UiScreen::LanguageSettings;
         render();
-      } else if (service_selection_ == 5) {
+      } else if (service_selection_ == 6) {
         theme_selection_ = theme_ == UiTheme::Dusk ? 1 : theme_ == UiTheme::Paper ? 2 : 0;
         theme_status_.clear();
         screen_ = UiScreen::ThemeSettings;
@@ -2454,6 +2548,72 @@ void CompanionUi::drainIncomingQueue() {
 void CompanionUi::syncQueuedMessages() { drainIncomingQueue(); }
 
 void CompanionUi::pollCompanion(int timeout_ms) {
+  const auto now = std::chrono::steady_clock::now();
+  if ((setup_gps_status_pending_ || setup_gps_action_pending_) &&
+      now >= setup_gps_deadline_) {
+    setup_gps_status_pending_ = false;
+    setup_gps_action_pending_ = false;
+    setup_gps_busy_ = false;
+    setup_gps_error_ = true;
+    if (screen_ == UiScreen::Service) render();
+  }
+  if (gnss_request_pending_ && now >= gnss_request_deadline_) {
+    gnss_request_pending_ = false;
+    if (advert_status_pending_) {
+      advert_status_pending_ = false;
+      showAdvertNoFix();
+    } else if (share_status_pending_) {
+      share_status_pending_ = false;
+      cancelSharePosition("share.gps_unavailable", false);
+    } else {
+    GnssStatus unavailable;
+    unavailable.state = GnssFixState::ReceiverUnavailable;
+    gnss_status_ = std::move(unavailable);
+    gnss_status_error_ = "timeout";
+    // Do not automatically retry after an unanswered CLI request: without a
+    // request ID, a delayed response could otherwise be mistaken for the
+    // response to a second poll. R starts a fresh, user-controlled request.
+    gnss_next_refresh_ = std::chrono::steady_clock::time_point::max();
+    if (screen_ == UiScreen::GnssStatus) render();
+    }
+  }
+  if (screen_ == UiScreen::SharePositionWaiting && share_active_) {
+    if (now >= share_deadline_) {
+      cancelSharePosition("share.timeout", false);
+    } else if (share_command_pending_ && now >= share_command_deadline_) {
+      cancelSharePosition("share.gps_unavailable");
+    } else if (!share_command_pending_ && !share_status_pending_ &&
+               !gnss_request_pending_ && now >= share_next_poll_) {
+      requestShareGnssStatus();
+    }
+  }
+  if (screen_ == UiScreen::AdvertLocationWaiting && advert_location_active_) {
+    if (now >= advert_location_deadline_) {
+      showAdvertNoFix();
+    } else if (advert_command_pending_ && now >= advert_command_deadline_) {
+      advert_command_pending_ = false;
+      showAdvertNoFix();
+    } else if (!advert_command_pending_ && !advert_status_pending_ &&
+               !gnss_request_pending_ && now >= advert_next_poll_) {
+      requestAdvertGnssStatus();
+    }
+  }
+  if (screen_ == UiScreen::GnssStatus && gnss_status_ && gnss_status_->fix_age_ms) {
+    uint64_t age_ms = *gnss_status_->fix_age_ms;
+    if (gnss_status_->state == GnssFixState::FixValid) {
+      age_ms += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+          now - gnss_last_response_).count());
+      if (age_ms > 5000) {
+        gnss_status_->state = GnssFixState::FixStale;
+        render();
+      } else if (gnss_age_label_) {
+        lv_label_set_text(gnss_age_label_, uiFormat(language_, "gnss.age_seconds",
+            {{"count", std::to_string(age_ms / 1000)}}).c_str());
+      }
+    }
+  }
+  if (screen_ == UiScreen::GnssStatus && !gnss_request_pending_ && now >= gnss_next_refresh_)
+    requestGnssStatus();
   if (detail_hint_visible_ && std::chrono::steady_clock::now() >= detail_hint_deadline_) {
     detail_hint_visible_ = false;
     if (detail_hint_) lv_obj_add_flag(detail_hint_, LV_OBJ_FLAG_HIDDEN);
@@ -2497,6 +2657,7 @@ void CompanionUi::pollCompanion(int timeout_ms) {
     handleLoginEvent(event);
   if (event.type == EventType::StatusResponse) handleRepeaterStatusEvent(event);
   if (event.type == EventType::BinaryResponse) handleRepeaterNeighboursEvent(event);
+  if (event.type == EventType::CliReply) handleGnssStatusEvent(event);
   if (event.type == EventType::ControlData) handleRepeaterDiscoveryEvent(event);
   if (event.type == EventType::MessageWaiting) drainIncomingQueue();
   if (event.type == EventType::SendConfirmed) refreshDirectDeliveryStates();
@@ -2515,6 +2676,552 @@ void CompanionUi::pollCompanion(int timeout_ms) {
       }
     }
   }
+}
+
+void CompanionUi::requestGnssStatus() {
+  if (gnss_request_pending_) return;
+  std::string error;
+  if (!companion_.requestGnssStatus(error)) {
+    GnssStatus unavailable;
+    unavailable.state = GnssFixState::ReceiverUnavailable;
+    gnss_status_ = std::move(unavailable);
+    gnss_status_error_ = "companion";
+    gnss_next_refresh_ = std::chrono::steady_clock::time_point::max();
+    if (screen_ == UiScreen::GnssStatus) render();
+    return;
+  }
+  gnss_request_pending_ = true;
+  gnss_request_deadline_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
+  if (!gnss_status_) {
+    GnssStatus searching;
+    searching.state = GnssFixState::Searching;
+    gnss_status_ = std::move(searching);
+  }
+  if (screen_ == UiScreen::GnssStatus) render();
+}
+
+void CompanionUi::handleGnssStatusEvent(const Event& event) {
+  GnssStatus decoded;
+  std::string error;
+  if (setup_gps_action_pending_) {
+    setup_gps_action_pending_ = false;
+    setup_gps_busy_ = false;
+    const std::string_view reply(reinterpret_cast<const char*>(event.frame.data() + 1),
+                                 event.frame.size() > 0 ? event.frame.size() - 1 : 0);
+    if (reply.rfind("OK", 0) == 0) {
+      setup_gps_error_ = false;
+      requestSetupGpsStatus();
+    } else {
+      setup_gps_error_ = true;
+      if (screen_ == UiScreen::Service) render();
+    }
+    return;
+  }
+  if (setup_gps_status_pending_) {
+    setup_gps_status_pending_ = false;
+    gnss_request_pending_ = false;
+    if (CompanionTools::decodeGnssStatus(event.frame, decoded, error) && decoded.enabled) {
+      setup_gps_enabled_ = *decoded.enabled;
+      setup_gps_error_ = false;
+    } else {
+      setup_gps_error_ = true;
+    }
+    if (screen_ == UiScreen::Service) render();
+    return;
+  }
+  if (advert_command_pending_) {
+    advert_command_pending_ = false;
+    const std::string_view reply(reinterpret_cast<const char*>(event.frame.data() + 1),
+                                 event.frame.size() > 0 ? event.frame.size() - 1 : 0);
+    if (reply.rfind("OK", 0) != 0) {
+      showAdvertNoFix();
+    } else {
+      advert_next_poll_ = std::chrono::steady_clock::now();
+    }
+    return;
+  }
+  if (advert_status_pending_) {
+    advert_status_pending_ = false;
+    gnss_request_pending_ = false;
+    if (!CompanionTools::decodeGnssStatus(event.frame, decoded, error)) {
+      showAdvertNoFix();
+      return;
+    }
+    handleAdvertGnssStatus(decoded);
+    return;
+  }
+  if (share_command_pending_) {
+    share_command_pending_ = false;
+    const std::string_view reply(reinterpret_cast<const char*>(event.frame.data() + 1),
+                                 event.frame.size() > 0 ? event.frame.size() - 1 : 0);
+    if (reply.rfind("OK", 0) != 0) {
+      cancelSharePosition("share.gps_unavailable", false);
+      return;
+    }
+    share_next_poll_ = std::chrono::steady_clock::now();
+    return;
+  }
+  if (share_status_pending_) {
+    share_status_pending_ = false;
+    gnss_request_pending_ = false;
+    if (!CompanionTools::decodeGnssStatus(event.frame, decoded, error)) {
+      share_result_detail_ = error;
+      cancelSharePosition("share.gps_unavailable", false);
+      return;
+    }
+    handleShareGnssStatus(decoded);
+    return;
+  }
+  if (!gnss_request_pending_) return;
+  gnss_request_pending_ = false;
+  if (!CompanionTools::decodeGnssStatus(event.frame, decoded, error)) {
+    GnssStatus unavailable;
+    unavailable.state = GnssFixState::ReceiverUnavailable;
+    gnss_status_ = std::move(unavailable);
+    gnss_status_error_ = "generic";
+  } else {
+    gnss_status_ = std::move(decoded);
+    gnss_status_error_ = gnss_status_->error;
+    gnss_last_response_ = std::chrono::steady_clock::now();
+  }
+  gnss_next_refresh_ = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  if (screen_ == UiScreen::GnssStatus) render();
+}
+
+void CompanionUi::beginSharePosition() {
+  share_destinations_.clear();
+  share_destination_selection_ = 0;
+  share_destination_offset_ = 0;
+  for (const auto& channel : channels_)
+    share_destinations_.push_back({true, channel.index, {}, channel.name});
+  for (const auto& contact : contacts_) {
+    if (contact.type == 1)
+      share_destinations_.push_back({false, 0, contact.public_key, contact.name});
+  }
+  tools_result_key_.clear();
+  if (share_destinations_.empty()) {
+    tools_result_key_ = "share.no_destinations";
+    render();
+    return;
+  }
+  screen_ = UiScreen::SharePositionDestinations;
+  render();
+}
+
+void CompanionUi::chooseShareDestination() {
+  if (share_destination_selection_ >= share_destinations_.size()) return;
+  share_destination_ = share_destinations_[share_destination_selection_];
+  share_confirm_selection_ = 1; // require an explicit move to Send
+  share_result_key_.clear();
+  share_result_detail_.clear();
+  screen_ = UiScreen::SharePositionConfirm;
+  render();
+}
+
+void CompanionUi::confirmSharePosition() {
+  if (screen_ != UiScreen::SharePositionConfirm || share_active_) return;
+  if (!companion_ready_) {
+    share_result_key_ = "share.connection_lost";
+    screen_ = UiScreen::SharePositionResult;
+    render();
+    return;
+  }
+  if (!share_destination_.channel) {
+    std::vector<uint8_t> key;
+    if (!parseHex(share_destination_.public_key, key) || key.size() != 32) {
+      share_result_key_ = "share.send_failed";
+      share_result_detail_ = "Contact public key is invalid";
+      screen_ = UiScreen::SharePositionResult;
+      render();
+      return;
+    }
+  }
+  share_active_ = true;
+  share_send_started_ = false;
+  share_status_pending_ = false;
+  share_command_pending_ = false;
+  share_temporary_gps_ = false;
+  share_initial_status_seen_ = false;
+  share_gps_on_before_ = false;
+  share_gps_preference_on_ = false;
+  share_deadline_ = std::chrono::steady_clock::now() + std::chrono::minutes(2);
+  share_next_poll_ = std::chrono::steady_clock::now();
+  screen_ = UiScreen::SharePositionWaiting;
+  render();
+  requestShareGnssStatus();
+}
+
+void CompanionUi::requestShareGnssStatus() {
+  if (!share_active_ || share_status_pending_ || share_command_pending_ ||
+      gnss_request_pending_) return;
+  std::string error;
+  if (!companion_ready_ || !companion_.requestGnssStatus(error)) {
+    share_result_detail_ = error;
+    cancelSharePosition("share.connection_lost", false);
+    return;
+  }
+  gnss_request_pending_ = true;
+  share_status_pending_ = true;
+  gnss_request_deadline_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
+}
+
+bool CompanionUi::freshShareFix(const GnssStatus& status) const {
+  const bool fix_state = status.state == GnssFixState::FixValid ||
+                         status.state == GnssFixState::ReceiverOff;
+  return fix_state && status.latitude && status.longitude && status.fix_age_ms &&
+         *status.fix_age_ms <= 5000 && std::isfinite(*status.latitude) &&
+         std::isfinite(*status.longitude) && *status.latitude >= -90.0 &&
+         *status.latitude <= 90.0 && *status.longitude >= -180.0 &&
+         *status.longitude <= 180.0;
+}
+
+std::optional<std::pair<double, double>> CompanionUi::cachedFreshGnssLocation() const {
+  if (!gnss_status_ || gnss_last_response_ == std::chrono::steady_clock::time_point{})
+    return std::nullopt;
+  if (!freshShareFix(*gnss_status_)) return std::nullopt;
+  const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now() - gnss_last_response_).count();
+  if (elapsed < 0 || static_cast<uint64_t>(*gnss_status_->fix_age_ms) +
+                         static_cast<uint64_t>(elapsed) > 5000)
+    return std::nullopt;
+  return std::make_pair(*gnss_status_->latitude, *gnss_status_->longitude);
+}
+
+void CompanionUi::handleShareGnssStatus(const GnssStatus& status) {
+  if (!share_active_ || share_send_started_) return;
+  if (!share_initial_status_seen_) {
+    share_gps_preference_on_ = status.enabled.value_or(false);
+    const bool state_on = status.receiver_enabled.value_or(
+        status.state != GnssFixState::ReceiverOff &&
+        status.state != GnssFixState::ReceiverUnavailable);
+    share_gps_on_before_ = share_gps_preference_on_ || state_on;
+    share_initial_status_seen_ = true;
+  }
+  if (freshShareFix(status)) {
+    sendSharePosition(status);
+    return;
+  }
+  if (!share_gps_on_before_ && !share_temporary_gps_) {
+    startShareGpsOneShot();
+    return;
+  }
+  if (share_gps_preference_on_ && status.state == GnssFixState::ReceiverOff &&
+      !share_command_pending_) {
+    std::string error;
+    if (!companion_.setGpsEnabled(true, error)) {
+      share_result_detail_ = error;
+      cancelSharePosition("share.gps_unavailable", false);
+      return;
+    }
+    share_command_pending_ = true;
+    share_command_deadline_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
+    share_next_poll_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
+    return;
+  }
+  share_next_poll_ = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+}
+
+void CompanionUi::beginAdvertLocationChoice(bool flood) {
+  advert_flood_mode_ = flood;
+  advert_location_selection_ = 2; // Cancel is selected until the user chooses.
+  advert_fallback_selection_ = 1;
+  advert_send_started_ = false;
+  tools_result_key_.clear();
+  tools_result_error_ = false;
+  screen_ = UiScreen::AdvertLocationChoice;
+  render();
+}
+
+void CompanionUi::chooseAdvertLocationOption() {
+  if (screen_ != UiScreen::AdvertLocationChoice) return;
+  if (advert_location_selection_ == 0) {
+    sendAdvertWithLocation(std::nullopt);
+  } else if (advert_location_selection_ == 1) {
+    beginAdvertLocationWait();
+  } else {
+    screen_ = UiScreen::Tools;
+    render();
+  }
+}
+
+void CompanionUi::sendAdvertWithLocation(
+    const std::optional<std::pair<double, double>>& location) {
+  if (advert_send_started_) return;
+  advert_send_started_ = true;
+  std::string error;
+  const bool accepted = companion_.sendSelfAdvertWithLocation(
+      advert_flood_mode_, location, error);
+  tools_result_key_ = accepted
+      ? (advert_flood_mode_ ? "tools.flood_accepted" : "tools.zero_accepted")
+      : "tools.advert_error";
+  tools_result_error_ = !accepted;
+  stopTemporaryAdvertGps();
+  advert_location_active_ = false;
+  advert_status_pending_ = false;
+  advert_command_pending_ = false;
+  screen_ = UiScreen::Tools;
+  render();
+}
+
+void CompanionUi::beginAdvertLocationWait() {
+  if (!companion_ready_) {
+    tools_result_key_ = "tools.advert_error";
+    tools_result_error_ = true;
+    screen_ = UiScreen::Tools;
+    render();
+    return;
+  }
+  if (const auto location = cachedFreshGnssLocation()) {
+    sendAdvertWithLocation(location);
+    return;
+  }
+  advert_location_active_ = true;
+  advert_send_started_ = false;
+  advert_temporary_gps_ = false;
+  advert_status_pending_ = false;
+  advert_command_pending_ = false;
+  advert_initial_status_seen_ = false;
+  advert_gps_was_on_ = false;
+  advert_location_deadline_ = std::chrono::steady_clock::now() + std::chrono::minutes(2);
+  advert_next_poll_ = std::chrono::steady_clock::now();
+  screen_ = UiScreen::AdvertLocationWaiting;
+  render();
+  requestAdvertGnssStatus();
+}
+
+void CompanionUi::requestAdvertGnssStatus() {
+  if (!advert_location_active_ || advert_status_pending_ ||
+      advert_command_pending_ || gnss_request_pending_) return;
+  std::string error;
+  if (!companion_ready_ || !companion_.requestGnssStatus(error)) {
+    showAdvertNoFix();
+    return;
+  }
+  advert_status_pending_ = true;
+  gnss_request_pending_ = true;
+  // Keep the operation alive for its full two-minute budget if a diagnostic
+  // reply is delayed; do not overlap an unanswered CLI request.
+  gnss_request_deadline_ = advert_location_deadline_;
+}
+
+void CompanionUi::handleAdvertGnssStatus(const GnssStatus& status) {
+  if (!advert_location_active_ || advert_send_started_) return;
+  if (!advert_initial_status_seen_) {
+    const bool preference_on = status.enabled.value_or(false);
+    const bool receiver_on = status.receiver_enabled.value_or(
+        status.state != GnssFixState::ReceiverOff &&
+        status.state != GnssFixState::ReceiverUnavailable);
+    advert_gps_was_on_ = preference_on || receiver_on;
+    advert_initial_status_seen_ = true;
+  }
+  if (freshShareFix(status)) {
+    sendAdvertWithLocation(std::make_pair(*status.latitude, *status.longitude));
+    return;
+  }
+  if (!advert_gps_was_on_ && !advert_temporary_gps_) {
+    startAdvertGpsOneShot();
+    return;
+  }
+  if (advert_gps_was_on_ && status.state == GnssFixState::ReceiverOff &&
+      !advert_command_pending_) {
+    std::string error;
+    if (!companion_.setGpsEnabled(true, error)) {
+      showAdvertNoFix();
+      return;
+    }
+    advert_command_pending_ = true;
+    advert_command_deadline_ = std::chrono::steady_clock::now() +
+        std::chrono::milliseconds(1500);
+    return;
+  }
+  advert_next_poll_ = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+}
+
+void CompanionUi::startAdvertGpsOneShot() {
+  if (!advert_location_active_ || advert_temporary_gps_ || advert_command_pending_) return;
+  std::string error;
+  if (!companion_.startGpsOneShot(error)) {
+    showAdvertNoFix();
+    return;
+  }
+  // gps once is Companion-owned, auto-stops after its bounded acquisition
+  // lease, and does not change the stored GPS preference.
+  advert_temporary_gps_ = true;
+  advert_command_pending_ = true;
+  advert_command_deadline_ = std::chrono::steady_clock::now() +
+      std::chrono::milliseconds(1500);
+}
+
+void CompanionUi::stopTemporaryAdvertGps() {
+  if (!advert_temporary_gps_) return;
+  std::string ignored;
+  // A temporary start is used only when the saved preference was Off.
+  // Turning it back Off therefore restores, rather than changes, that choice.
+  if (companion_ready_) companion_.setGpsEnabled(false, ignored);
+  advert_temporary_gps_ = false;
+}
+
+void CompanionUi::showAdvertNoFix() {
+  advert_status_pending_ = false;
+  advert_command_pending_ = false;
+  gnss_request_pending_ = false;
+  stopTemporaryAdvertGps();
+  advert_location_active_ = false;
+  advert_fallback_selection_ = 1; // Cancel is the safe default.
+  screen_ = UiScreen::AdvertLocationFallback;
+  render();
+}
+
+void CompanionUi::cancelAdvertLocation() {
+  advert_status_pending_ = false;
+  advert_command_pending_ = false;
+  gnss_request_pending_ = false;
+  stopTemporaryAdvertGps();
+  advert_location_active_ = false;
+  tools_result_key_ = "advert.cancelled";
+  tools_result_error_ = false;
+  screen_ = UiScreen::Tools;
+  render();
+}
+
+void CompanionUi::startShareGpsOneShot() {
+  if (!share_active_ || share_temporary_gps_ || share_command_pending_) return;
+  std::string error;
+  if (!companion_.startGpsOneShot(error)) {
+    share_result_detail_ = error;
+    cancelSharePosition("share.gps_unavailable", false);
+    return;
+  }
+  // `gps once` is a Companion-owned, non-persistent acquisition. Mark it
+  // before awaiting the CLI reply so Esc or disconnect can issue best-effort
+  // cancellation; the provider also enforces its two-minute auto-stop lease.
+  share_temporary_gps_ = true;
+  share_command_pending_ = true;
+  share_command_deadline_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
+}
+
+void CompanionUi::cancelSharePosition(const char* result_key, bool return_to_tools) {
+  share_status_pending_ = false;
+  gnss_request_pending_ = false;
+  share_command_pending_ = false;
+  if (share_temporary_gps_) {
+    std::string error;
+    if (!companion_.setGpsEnabled(false, error) && !error.empty())
+      share_result_detail_ = error;
+  }
+  share_temporary_gps_ = false;
+  share_active_ = false;
+  share_send_started_ = true;
+  share_result_key_ = result_key ? result_key : "share.cancelled";
+  if (return_to_tools) {
+    tools_result_key_ = share_result_key_;
+    tools_result_error_ = share_result_key_ != "share.sent";
+    screen_ = UiScreen::Tools;
+  } else {
+    screen_ = UiScreen::SharePositionResult;
+  }
+  render();
+}
+
+void CompanionUi::sendSharePosition(const GnssStatus& status) {
+  if (!share_active_ || share_send_started_ || !freshShareFix(status)) return;
+  share_send_started_ = true; // Guard key repeat and any duplicate diagnostic reply.
+  char coordinates[48];
+  std::snprintf(coordinates, sizeof(coordinates), "%.5f,%.5f",
+                *status.latitude, *status.longitude);
+  std::string text = std::string("[LOC]") + coordinates;
+  if (!share_destination_.channel && !local_node_name_.empty())
+    text += " " + local_node_name_;
+
+  std::string error;
+  bool accepted = false;
+  const uint32_t timestamp = static_cast<uint32_t>(std::time(nullptr));
+  if (share_destination_.channel) {
+    const auto index = channel_history_indexes_.find(share_destination_.channel_index);
+    if (index == channel_history_indexes_.end()) {
+      error = "channel history unavailable";
+    } else if (companion_.sendChannelMessage(share_destination_.channel_index, text,
+                                              timestamp, error, 1500)) {
+      size_t ignored = 0;
+      accepted = history_store_.append(index->second,
+          {timestamp, true, "Accepted", text}, ignored, error);
+      if (!accepted && error.empty()) error = "history save failed";
+      invalidateMessagePage();
+    }
+  } else {
+    std::vector<uint8_t> remote;
+    if (!parseHex(share_destination_.public_key, remote) || remote.size() != 32) {
+      error = "contact public key is invalid";
+    } else if (!ensureDirectHistory(share_destination_.public_key)) {
+      error = "direct history unavailable";
+    } else {
+      MessageDiagnostic diagnostic;
+      if (companion_.submitDirectMessage(remote, text, timestamp, diagnostic, error, 1500)) {
+        auto& index = direct_history_indexes_.at(share_destination_.public_key);
+        size_t message_index = 0;
+        const std::string state = diagnostic.state == DeliveryState::Delivered ? "Delivered" :
+            diagnostic.state == DeliveryState::Unconfirmed ? "Unconfirmed" : "Accepted";
+        accepted = direct_history_store_.append(index,
+            {timestamp, 0, true, 0xff, state, text}, message_index, error);
+        if (accepted && diagnostic.id != 0 && diagnostic.state == DeliveryState::AwaitingAck)
+          direct_diagnostic_locations_[diagnostic.id] =
+              {share_destination_.public_key, message_index};
+        direct_unread_[share_destination_.public_key] = index.unread;
+      }
+    }
+  }
+  if (share_temporary_gps_) {
+    std::string stop_error;
+    if (!companion_.setGpsEnabled(false, stop_error) && error.empty()) error = stop_error;
+    share_temporary_gps_ = false;
+  }
+  share_active_ = false;
+  share_result_detail_ = accepted ? std::string() : error;
+  share_result_key_ = accepted ? "share.sent" : "share.send_failed";
+  screen_ = UiScreen::SharePositionResult;
+  render();
+}
+
+void CompanionUi::requestSetupGpsStatus() {
+  if (setup_gps_status_pending_ || setup_gps_action_pending_) return;
+  if (!companion_ready_) {
+    setup_gps_error_ = true;
+    return;
+  }
+  if (gnss_request_pending_) {
+    setup_gps_status_pending_ = true;
+    setup_gps_deadline_ = gnss_request_deadline_;
+    return;
+  }
+  std::string error;
+  if (!companion_.requestGnssStatus(error)) {
+    setup_gps_error_ = true;
+    if (screen_ == UiScreen::Service) render();
+    return;
+  }
+  setup_gps_error_ = false;
+  setup_gps_status_pending_ = true;
+  setup_gps_deadline_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
+}
+
+void CompanionUi::toggleSetupGps() {
+  if (setup_gps_busy_ || setup_gps_status_pending_ || gnss_request_pending_) return;
+  if (!companion_ready_) {
+    setup_gps_error_ = true;
+    render();
+    return;
+  }
+  std::string error;
+  if (!companion_.setGpsEnabled(!setup_gps_enabled_, error)) {
+    setup_gps_error_ = true;
+    render();
+    return;
+  }
+  setup_gps_busy_ = true;
+  setup_gps_error_ = false;
+  setup_gps_action_pending_ = true;
+  setup_gps_deadline_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
+  render();
 }
 
 void CompanionUi::render() {
@@ -2542,6 +3249,7 @@ void CompanionUi::render() {
   detail_scroll_ = nullptr;
   detail_hint_ = nullptr;
   composition_cursor_ = nullptr;
+  gnss_age_label_ = nullptr;
 
   const bool top_level = screen_ == UiScreen::Channels || screen_ == UiScreen::Contacts ||
       screen_ == UiScreen::Tools || screen_ == UiScreen::Service ||
@@ -2567,6 +3275,14 @@ void CompanionUi::render() {
            screen_ == UiScreen::About)
     header_title = tr("nav.setup");
   else if (screen_ == UiScreen::RepeaterDiscovery) header_title = tr("nav.repeater_discovery");
+  else if (screen_ == UiScreen::GnssStatus) header_title = tr("nav.gnss");
+  else if (screen_ == UiScreen::SharePositionDestinations ||
+           screen_ == UiScreen::SharePositionConfirm ||
+           screen_ == UiScreen::SharePositionWaiting ||
+           screen_ == UiScreen::SharePositionResult) header_title = tr("nav.share_position");
+  else if (screen_ == UiScreen::AdvertLocationChoice ||
+           screen_ == UiScreen::AdvertLocationWaiting ||
+           screen_ == UiScreen::AdvertLocationFallback) header_title = tr("nav.advert_location");
   else if (screen_ == UiScreen::Conversation) {
     if (direct_conversation_) {
       const auto contact = std::find_if(contacts_.begin(), contacts_.end(), [&](const Contact& c) {
@@ -2614,6 +3330,8 @@ void CompanionUi::render() {
     lv_obj_set_scrollbar_mode(content_, LV_SCROLLBAR_MODE_OFF);
   }
   if (screen_ == UiScreen::Tools || screen_ == UiScreen::RepeaterDiscovery ||
+      screen_ == UiScreen::GnssStatus ||
+      screen_ == UiScreen::SharePositionDestinations ||
       screen_ == UiScreen::KeyboardSettings || screen_ == UiScreen::LanguageSettings ||
       screen_ == UiScreen::ThemeSettings) {
     lv_obj_add_flag(content_, LV_OBJ_FLAG_SCROLLABLE);
@@ -2633,6 +3351,14 @@ void CompanionUi::render() {
   else if (screen_ == UiScreen::ResetPathConfirm) renderResetPathConfirm();
   else if (screen_ == UiScreen::RepeaterStatus) renderRepeaterStatus();
   else if (screen_ == UiScreen::RepeaterNeighbours) renderRepeaterNeighbours();
+  else if (screen_ == UiScreen::GnssStatus) renderGnssStatus();
+  else if (screen_ == UiScreen::SharePositionDestinations) renderSharePositionDestinations();
+  else if (screen_ == UiScreen::SharePositionConfirm) renderSharePositionConfirm();
+  else if (screen_ == UiScreen::SharePositionWaiting) renderSharePositionWaiting();
+  else if (screen_ == UiScreen::SharePositionResult) renderSharePositionResult();
+  else if (screen_ == UiScreen::AdvertLocationChoice) renderAdvertLocationChoice();
+  else if (screen_ == UiScreen::AdvertLocationWaiting) renderAdvertLocationWaiting();
+  else if (screen_ == UiScreen::AdvertLocationFallback) renderAdvertLocationFallback();
   else if (screen_ == UiScreen::Service) renderService();
   else if (screen_ == UiScreen::About) renderAbout();
   else if (screen_ == UiScreen::KeyboardSettings) renderKeyboardSettings();
@@ -2676,6 +3402,13 @@ void CompanionUi::render() {
             ? tr("hint.contacts_repeater") :
         screen_ == UiScreen::Tools ? tr("hint.tools") :
         screen_ == UiScreen::RepeaterDiscovery ? tr("hint.discovery") :
+        screen_ == UiScreen::SharePositionDestinations ? tr("share.hint_destinations") :
+        screen_ == UiScreen::SharePositionConfirm ? tr("share.hint_confirm") :
+        screen_ == UiScreen::SharePositionWaiting ? tr("share.hint_waiting") :
+        screen_ == UiScreen::SharePositionResult ? tr("share.hint_result") :
+        screen_ == UiScreen::AdvertLocationChoice ? tr("advert.hint_choice") :
+        screen_ == UiScreen::AdvertLocationWaiting ? tr("advert.hint_waiting") :
+        screen_ == UiScreen::AdvertLocationFallback ? tr("advert.hint_fallback") :
         screen_ == UiScreen::Contacts ? tr("hint.contacts") :
         screen_ == UiScreen::ContactActions ? tr("hint.actions") :
         screen_ == UiScreen::ContactRoute ?
@@ -2686,6 +3419,7 @@ void CompanionUi::render() {
             (repeater_status_state_ == RepeaterStatusState::Waiting
                 ? tr("hint.status_wait")
                 : tr("hint.refresh")) :
+        screen_ == UiScreen::GnssStatus ? tr("hint.gnss") :
         screen_ == UiScreen::RepeaterNeighbours ?
             tr("hint.refresh") :
         screen_ == UiScreen::RepeaterLogin && repeater_login_state_ == RepeaterLoginState::Options
@@ -3764,11 +4498,13 @@ void CompanionUi::renderService() {
   row(1, tr("setup.start_boot"), tr(service_autostart_ ? "setup.enabled" : "setup.disabled"));
   row(2, tr("setup.display_sleep"), display_sleep_timeout_seconds_ == 0 ? tr("setup.off") :
       uiFormat(language_, "setup.seconds", {{"count", std::to_string(display_sleep_timeout_seconds_)}}));
-  row(3, tr("setup.keyboard"), tr(keyboard_layout_ == KeyboardLayout::US
+  row(3, tr("setup.gps"), tr((setup_gps_busy_ || setup_gps_status_pending_) ? "setup.working" :
+      setup_gps_error_ ? "setup.error" : setup_gps_enabled_ ? "setup.gps_on" : "setup.off"));
+  row(4, tr("setup.keyboard"), tr(keyboard_layout_ == KeyboardLayout::US
       ? "setup.keyboard_us" : "setup.keyboard_summary_polish"));
-  row(4, tr("setup.language"), tr(uiLanguages()[uiLanguageIndex(language_)].label_key));
-  row(5, tr("setup.theme"), tr(uiThemeLabelKey(theme_)));
-  row(6, tr("setup.about"), app_version_);
+  row(5, tr("setup.language"), tr(uiLanguages()[uiLanguageIndex(language_)].label_key));
+  row(6, tr("setup.theme"), tr(uiThemeLabelKey(theme_)));
+  row(7, tr("setup.about"), app_version_);
   const std::string companion_detail = companion_ready_
       ? tr("message.tcp_connected")
       : (status_.empty() || status_ == "TCP companion"
@@ -3778,13 +4514,13 @@ void CompanionUi::renderService() {
   if (selected_row) {
     lv_obj_scroll_to_view(selected_row, LV_ANIM_OFF);
   }
-  auto* detail = label(content_, companion_detail.c_str(), 7, 2 + 7 * kMenuRowStep + 3,
+  auto* detail = label(content_, companion_detail.c_str(), 7, 2 + 8 * kMenuRowStep + 3,
         295, 40, &lv_font_montserrat_16, companion_ready_ ? kAccent : kError);
   lv_label_set_long_mode(detail, LV_LABEL_LONG_WRAP);
   lv_obj_update_layout(content_);
   if (selected_row) {
-    if (service_selection_ == 6)
-      lv_obj_scroll_to_y(content_, 120, LV_ANIM_OFF); // Show About and the wrapped connection detail.
+    if (service_selection_ == 7)
+      lv_obj_scroll_to_y(content_, 149, LV_ANIM_OFF); // Show About and the wrapped connection detail.
     else
       lv_obj_scroll_to_view(selected_row, LV_ANIM_OFF);
   }
@@ -3895,7 +4631,8 @@ void CompanionUi::renderThemeSettings() {
 }
 
 void CompanionUi::renderTools() {
-  const char* keys[] = {"tools.flood_advert", "tools.zero_advert", "tools.discover"};
+  const char* keys[] = {"tools.flood_advert", "tools.zero_advert", "tools.discover",
+                        "tools.gnss", "tools.share_position"};
   lv_obj_t* selected_row = nullptr;
   for (size_t index = 0; index < std::size(keys); ++index) {
     const bool selected = tools_selection_ == index;
@@ -3908,7 +4645,7 @@ void CompanionUi::renderTools() {
     lv_obj_set_style_border_color(item, selected ? kAccent : kLine, 0);
     lv_obj_set_style_border_width(item, selected ? 2 : 1, 0);
     if (selected) selected_row = item;
-    label(item, selected ? ">" : " ", 5, 2, 18, 20,
+      label(item, selected ? ">" : " ", 5, 2, 18, 20,
           &lv_font_montserrat_16, kAccent);
     const std::string title = tr(keys[index]);
     auto* title_label = label(item, title.c_str(), 27, 2, 268, 20,
@@ -3916,6 +4653,213 @@ void CompanionUi::renderTools() {
     lv_label_set_long_mode(title_label, LV_LABEL_LONG_DOT);
   }
   if (selected_row) lv_obj_scroll_to_view(selected_row, LV_ANIM_OFF);
+}
+
+void CompanionUi::renderSharePositionDestinations() {
+  if (share_destinations_.empty()) {
+    label(content_, tr("share.no_destinations").c_str(), 8, 24, 294, 42,
+          &lv_font_montserrat_16, kMuted);
+    return;
+  }
+  lv_obj_add_flag(content_, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_set_scroll_dir(content_, LV_DIR_VER);
+  lv_obj_set_scrollbar_mode(content_, LV_SCROLLBAR_MODE_OFF);
+  lv_obj_t* selected_row = nullptr;
+  for (size_t row = 0; row < share_destinations_.size(); ++row) {
+    const auto& destination = share_destinations_[row];
+    auto* item = lv_obj_create(content_);
+    lv_obj_remove_style_all(item);
+    lv_obj_set_pos(item, 1, static_cast<int>(row) * kMenuRowStep);
+    lv_obj_set_size(item, 308, kMenuRowHeight);
+    const bool selected = row == share_destination_selection_;
+    stylePanel(item, selected ? kFocus : kRow);
+    lv_obj_set_style_border_color(item, selected ? kAccent : kLine, 0);
+    lv_obj_set_style_border_width(item, selected ? 2 : 1, 0);
+    if (selected) selected_row = item;
+    label(item, selected ? ">" : " ", 5, 2, 18, 20, &lv_font_montserrat_16, kAccent);
+    const std::string title = destination.channel ? "#" + destination.name : destination.name;
+    auto* title_label = label(item, title.c_str(), 27, 2, 268, 20,
+                              &lv_font_montserrat_16, kText);
+    lv_label_set_long_mode(title_label, LV_LABEL_LONG_DOT);
+  }
+  if (selected_row) lv_obj_scroll_to_view(selected_row, LV_ANIM_OFF);
+}
+
+void CompanionUi::renderSharePositionConfirm() {
+  label(content_, tr("share.confirm_heading").c_str(), 7, 3, 296, 19,
+        &lv_font_montserrat_14, kAccent);
+  const std::string destination = (share_destination_.channel ? "#" : "") +
+      share_destination_.name;
+  auto* name = label(content_, destination.c_str(), 7, 25, 296, 22,
+                     &lv_font_montserrat_16, kText);
+  lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
+  const std::string kind = tr(share_destination_.channel ? "share.channel" : "share.contact");
+  label(content_, kind.c_str(), 7, 49, 296, 17, &lv_font_montserrat_12, kMuted);
+  const std::string options[] = {tr("share.send"), tr("share.cancel")};
+  for (size_t row = 0; row < std::size(options); ++row) {
+    auto* item = lv_obj_create(content_);
+    lv_obj_remove_style_all(item);
+    lv_obj_set_pos(item, 1, 71 + static_cast<int>(row) * 22);
+    lv_obj_set_size(item, 308, 20);
+    const bool selected = share_confirm_selection_ == row;
+    stylePanel(item, selected ? kFocus : kRow);
+    lv_obj_set_style_border_color(item, selected ? kAccent : kLine, 0);
+    lv_obj_set_style_border_width(item, selected ? 2 : 1, 0);
+    label(item, selected ? ">" : " ", 5, 1, 18, 18, &lv_font_montserrat_14, kAccent);
+    label(item, options[row].c_str(), 27, 1, 268, 18, &lv_font_montserrat_14, kText);
+  }
+}
+
+void CompanionUi::renderSharePositionWaiting() {
+  label(content_, tr("share.waiting").c_str(), 8, 9, 294, 24,
+        &lv_font_montserrat_16, kAccent);
+  const std::string destination = (share_destination_.channel ? "#" : "") +
+      share_destination_.name;
+  auto* name = label(content_, destination.c_str(), 8, 39, 294, 21,
+                     &lv_font_montserrat_16, kText);
+  lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
+  const auto left = share_deadline_ > std::chrono::steady_clock::now()
+      ? std::chrono::duration_cast<std::chrono::seconds>(share_deadline_ -
+            std::chrono::steady_clock::now()).count() : 0;
+  label(content_, uiFormat(language_, "share.timeout_hint", {{"seconds", std::to_string(left)}}).c_str(),
+        8, 65, 294, 18, &lv_font_montserrat_12, kMuted);
+}
+
+void CompanionUi::renderSharePositionResult() {
+  const bool success = share_result_key_ == "share.sent";
+  label(content_, tr(share_result_key_.empty() ? "share.send_failed" : share_result_key_).c_str(),
+        8, 10, 294, 25, &lv_font_montserrat_16, success ? kAccent : kWarning);
+  const std::string destination = (share_destination_.channel ? "#" : "") +
+      share_destination_.name;
+  auto* name = label(content_, destination.c_str(), 8, 41, 294, 21,
+                     &lv_font_montserrat_16, kText);
+  lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
+  if (!share_result_detail_.empty()) {
+    auto* detail = label(content_, trKnown(share_result_detail_).c_str(), 8, 68, 294, 30,
+                         &lv_font_montserrat_12, kMuted);
+    lv_label_set_long_mode(detail, LV_LABEL_LONG_WRAP);
+  }
+}
+
+void CompanionUi::renderAdvertLocationChoice() {
+  label(content_, tr("advert.include_heading").c_str(), 7, 1, 296, 20,
+        &lv_font_montserrat_16, kAccent);
+  const char* keys[] = {"advert.without", "advert.with", "advert.cancel"};
+  for (size_t row = 0; row < 3; ++row) {
+    auto* item = lv_obj_create(content_);
+    lv_obj_remove_style_all(item);
+    lv_obj_set_pos(item, 1, 24 + static_cast<int>(row) * 26);
+    lv_obj_set_size(item, 308, 24);
+    const bool selected = advert_location_selection_ == row;
+    stylePanel(item, selected ? kFocus : kRow);
+    lv_obj_set_style_border_color(item, selected ? kAccent : kLine, 0);
+    lv_obj_set_style_border_width(item, selected ? 2 : 1, 0);
+    label(item, selected ? ">" : " ", 5, 1, 18, 20,
+          &lv_font_montserrat_16, kAccent);
+    label(item, tr(keys[row]).c_str(), 27, 1, 268, 20,
+          &lv_font_montserrat_16, kText);
+  }
+}
+
+void CompanionUi::renderAdvertLocationWaiting() {
+  label(content_, tr("advert.waiting").c_str(), 8, 12, 294, 24,
+        &lv_font_montserrat_16, kAccent);
+  const std::string mode = tr(advert_flood_mode_ ? "tools.flood_advert" : "tools.zero_advert");
+  label(content_, mode.c_str(), 8, 44, 294, 22, &lv_font_montserrat_16, kText);
+  const auto left = advert_location_deadline_ > std::chrono::steady_clock::now()
+      ? std::chrono::duration_cast<std::chrono::seconds>(advert_location_deadline_ -
+            std::chrono::steady_clock::now()).count() : 0;
+  label(content_, uiFormat(language_, "share.timeout_hint", { {"seconds", std::to_string(left)} }).c_str(),
+        8, 73, 294, 18, &lv_font_montserrat_12, kMuted);
+}
+
+void CompanionUi::renderAdvertLocationFallback() {
+  label(content_, tr("advert.no_fix").c_str(), 7, 2, 296, 22,
+        &lv_font_montserrat_16, kWarning);
+  label(content_, tr("advert.fallback_heading").c_str(), 7, 27, 296, 21,
+        &lv_font_montserrat_14, kText);
+  const char* keys[] = {"advert.fallback_send", "advert.cancel"};
+  for (size_t row = 0; row < 2; ++row) {
+    auto* item = lv_obj_create(content_);
+    lv_obj_remove_style_all(item);
+    lv_obj_set_pos(item, 1, 55 + static_cast<int>(row) * 27);
+    lv_obj_set_size(item, 308, 25);
+    const bool selected = advert_fallback_selection_ == row;
+    stylePanel(item, selected ? kFocus : kRow);
+    lv_obj_set_style_border_color(item, selected ? kAccent : kLine, 0);
+    lv_obj_set_style_border_width(item, selected ? 2 : 1, 0);
+    label(item, selected ? ">" : " ", 5, 1, 18, 20,
+          &lv_font_montserrat_16, kAccent);
+    label(item, tr(keys[row]).c_str(), 27, 1, 268, 20,
+          &lv_font_montserrat_16, kText);
+  }
+}
+
+void CompanionUi::renderGnssStatus() {
+  lv_obj_set_size(content_, 310, 113);
+  const GnssFixState state = gnss_status_ ? gnss_status_->state : GnssFixState::Searching;
+  const char* state_key = state == GnssFixState::ReceiverUnavailable ? "gnss.unavailable" :
+      state == GnssFixState::ReceiverOff ? "gnss.off" :
+      state == GnssFixState::FixValid ? "gnss.fix_valid" :
+      state == GnssFixState::FixStale ? "gnss.fix_stale" : "gnss.searching";
+  const lv_color_t state_color = state == GnssFixState::ReceiverUnavailable ? kError :
+      state == GnssFixState::ReceiverOff ? kMuted :
+      state == GnssFixState::FixValid ? kAccent : kWarning;
+  auto* state_label = label(content_, tr(state_key).c_str(), 6, 1, 174, 19,
+                            &lv_font_montserrat_14, state_color);
+  lv_label_set_long_mode(state_label, LV_LABEL_LONG_DOT);
+  if (state == GnssFixState::ReceiverUnavailable && !gnss_status_error_.empty()) {
+    const char* error_key = gnss_status_error_ == "busy" ? "gnss.error_busy" :
+        gnss_status_error_ == "permission" ? "gnss.error_permission" :
+        gnss_status_error_ == "missing" ? "gnss.error_missing" :
+        gnss_status_error_ == "timeout" ? "gnss.error_timeout" :
+        gnss_status_error_ == "companion" ? "gnss.error_companion" : "gnss.error_generic";
+    auto* detail = label(content_, tr(error_key).c_str(), 181, 2, 120, 17,
+                         &lv_font_montserrat_12, kMuted);
+    lv_label_set_long_mode(detail, LV_LABEL_LONG_DOT);
+  }
+
+  int row_y = 22;
+
+  const int value_x = 128;
+  auto row = [&](int y, const char* label_key, const std::string& value, lv_color_t color = kText) {
+    auto* title = label(content_, tr(label_key).c_str(), 7, y, value_x - 12, 19,
+                        &lv_font_montserrat_14, kMuted);
+    lv_label_set_long_mode(title, LV_LABEL_LONG_DOT);
+    auto* result = label(content_, value.c_str(), value_x, y, 174, 19,
+                         &lv_font_montserrat_16, color);
+    lv_label_set_long_mode(result, LV_LABEL_LONG_DOT);
+    return result;
+  };
+
+  row(row_y, "gnss.satellites", std::to_string(gnss_status_ ? gnss_status_->satellites_used : 0));
+  row_y += 19;
+  const std::string unavailable = tr("gnss.value_unavailable");
+  auto coordinate = [&](const std::optional<double>& value) {
+    if (!value) return unavailable;
+    char text[24];
+    std::snprintf(text, sizeof(text), "%.6f", *value);
+    return std::string(text);
+  };
+  row(row_y, "gnss.latitude", coordinate(gnss_status_ ? gnss_status_->latitude : std::nullopt));
+  row_y += 19;
+  row(row_y, "gnss.longitude", coordinate(gnss_status_ ? gnss_status_->longitude : std::nullopt));
+  row_y += 19;
+
+  uint64_t age_ms = 0;
+  const bool has_age = gnss_status_ && gnss_status_->fix_age_ms.has_value();
+  if (has_age) {
+    age_ms = *gnss_status_->fix_age_ms;
+    if (gnss_status_->state == GnssFixState::FixValid) {
+      const auto elapsed = std::chrono::steady_clock::now() - gnss_last_response_;
+      age_ms += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count());
+    }
+  }
+  const std::string age = has_age
+      ? uiFormat(language_, "gnss.age_seconds", {{"count", std::to_string(age_ms / 1000)}})
+      : unavailable;
+  gnss_age_label_ = row(row_y, "gnss.age", age,
+                        state == GnssFixState::FixStale ? kWarning : kText);
 }
 
 void CompanionUi::renderRepeaterDiscovery() {

@@ -3,9 +3,12 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <charconv>
 #include <chrono>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <poll.h>
 #include <random>
@@ -13,6 +16,7 @@
 #include <arpa/inet.h>
 #include <netdb.h>
 #include <unistd.h>
+#include <string_view>
 
 namespace meshcore_linux {
 namespace {
@@ -23,9 +27,12 @@ constexpr uint8_t kCmdAppStart = 1, kCmdDeviceQuery = 22;
 constexpr uint8_t kCmdSyncNextMessage = 10, kCmdSendChannelText = 3,
                   kCmdGetChannel = 31, kCmdSetChannel = 32;
 constexpr uint8_t kCmdSendSelfAdvert = 7;
+constexpr uint8_t kSelfAdvertLocationExtension = 0x4c;
+constexpr uint8_t kCmdRunCliCommand = 66;
 constexpr uint8_t kRespError = 1, kRespContactsStart = 2, kRespContact = 3;
 constexpr uint8_t kRespContactsEnd = 4, kRespSent = 6, kRespAdvertPath = 22;
 constexpr uint8_t kRespSelfInfo = 5, kRespDeviceInfo = 13;
+constexpr uint8_t kRespCliReply = 29;
 constexpr uint8_t kCmdSendBinaryReq = 50;
 constexpr uint8_t kCmdSendControlData = 55;
 constexpr uint8_t kPushAdvert = 0x80, kPushPathUpdated = 0x81, kPushAck = 0x82, kPushStatus = 0x87;
@@ -151,6 +158,108 @@ bool decodeSelfNodeName(const std::vector<uint8_t>& self_info, std::string& node
   return true;
 }
 
+bool CompanionTools::requestGnssStatus(std::string& error) {
+  static constexpr char command[] = "gps diag";
+  std::vector<uint8_t> frame{kCmdRunCliCommand};
+  frame.insert(frame.end(), command, command + sizeof(command) - 1);
+  return sendCommand(frame, error);
+}
+
+bool CompanionTools::setGpsEnabled(bool enabled, std::string& error) {
+  const char* command = enabled ? "gps on" : "gps off";
+  std::vector<uint8_t> frame{kCmdRunCliCommand};
+  frame.insert(frame.end(), command, command + std::strlen(command));
+  return sendCommand(frame, error);
+}
+
+bool CompanionTools::startGpsOneShot(std::string& error) {
+  static constexpr char command[] = "gps once";
+  std::vector<uint8_t> frame{kCmdRunCliCommand};
+  frame.insert(frame.end(), command, command + sizeof(command) - 1);
+  return sendCommand(frame, error);
+}
+
+bool CompanionTools::decodeGnssStatus(const std::vector<uint8_t>& frame,
+                                      GnssStatus& status, std::string& error) {
+  if (frame.size() < 2 || frame[0] != kRespCliReply) {
+    error = "malformed GNSS status reply";
+    return false;
+  }
+  std::string_view text(reinterpret_cast<const char*>(frame.data() + 1), frame.size() - 1);
+  bool have_state = false;
+  GnssStatus decoded;
+  size_t offset = 0;
+  while (offset < text.size()) {
+    while (offset < text.size() && text[offset] == ' ') ++offset;
+    const size_t end = text.find(' ', offset);
+    const std::string_view token = text.substr(offset,
+        end == std::string_view::npos ? text.size() - offset : end - offset);
+    offset = end == std::string_view::npos ? text.size() : end + 1;
+    const size_t colon = token.find(':');
+    if (colon == std::string_view::npos) continue;  // Ignore CommonCLI's req: prefix/additional diagnostics.
+    const std::string_view key = token.substr(0, colon);
+    const std::string_view value = token.substr(colon + 1);
+    if (key == "state") {
+      if (value == "off") decoded.state = GnssFixState::ReceiverOff;
+      else if (value == "unavailable") decoded.state = GnssFixState::ReceiverUnavailable;
+      else if (value == "searching") decoded.state = GnssFixState::Searching;
+      else if (value == "valid") decoded.state = GnssFixState::FixValid;
+      else if (value == "stale") decoded.state = GnssFixState::FixStale;
+      else { error = "unknown GNSS receiver state"; return false; }
+      have_state = true;
+    } else if (key == "req") {
+      if (value == "0") decoded.enabled = false;
+      else if (value == "1") decoded.enabled = true;
+      else { error = "invalid GNSS enabled state"; return false; }
+    } else if (key == "enabled") {
+      if (value == "0") decoded.receiver_enabled = false;
+      else if (value == "1") decoded.receiver_enabled = true;
+      else { error = "invalid GNSS receiver state"; return false; }
+    } else if (key == "sats") {
+      int satellites = 0;
+      const auto parsed = std::from_chars(value.data(), value.data() + value.size(), satellites);
+      if (value.empty() || parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() ||
+          satellites < 0 || satellites > 99) {
+        error = "invalid GNSS satellite count";
+        return false;
+      }
+      decoded.satellites_used = satellites;
+    } else if (key == "lat" || key == "lon") {
+      std::string number(value);
+      char* last = nullptr;
+      const double coordinate = std::strtod(number.c_str(), &last);
+      if (value.empty() || last != number.c_str() + number.size() || !std::isfinite(coordinate) ||
+          coordinate < (key == "lat" ? -90.0 : -180.0) ||
+          coordinate > (key == "lat" ? 90.0 : 180.0)) {
+        error = "invalid GNSS coordinate";
+        return false;
+      }
+      if (key == "lat") decoded.latitude = coordinate;
+      else decoded.longitude = coordinate;
+    } else if (key == "age_ms") {
+      uint64_t age = 0;
+      const auto parsed = std::from_chars(value.data(), value.data() + value.size(), age);
+      if (value.empty() || parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size()) {
+        error = "invalid GNSS fix age";
+        return false;
+      }
+      decoded.fix_age_ms = age;
+    } else if (key == "error" && value != "none") {
+      decoded.error.assign(value);
+    }
+  }
+  if (!have_state) { error = "GNSS status reply has no state"; return false; }
+  if (decoded.state == GnssFixState::FixValid || decoded.state == GnssFixState::FixStale) {
+    if (!decoded.latitude || !decoded.longitude || !decoded.fix_age_ms) {
+      error = "GNSS position reply is incomplete";
+      return false;
+    }
+  }
+  status = std::move(decoded);
+  error.clear();
+  return true;
+}
+
 EventType CompanionTools::eventType(uint8_t code) {
   switch (code) {
     case kPushNewAdvert: return EventType::NewAdvert;
@@ -166,6 +275,7 @@ EventType CompanionTools::eventType(uint8_t code) {
     case kPushTrace: return EventType::TraceData;
     case kPushContactDeleted: return EventType::ContactDeleted;
     case kPushContactsFull: return EventType::ContactsFull;
+    case kRespCliReply: return EventType::CliReply;
     default: return EventType::Other;
   }
 }
@@ -366,6 +476,30 @@ bool CompanionTools::sendSelfAdvert(bool flood, std::string& error, int timeout_
   // confirms command acceptance, not over-the-air delivery.
   if (!sendCommand({kCmdSendSelfAdvert, static_cast<uint8_t>(flood ? 1 : 0)}, error))
     return false;
+  std::vector<uint8_t> response;
+  return waitResponse(0, response, timeout_ms, error);
+}
+
+bool CompanionTools::sendSelfAdvertWithLocation(
+    bool flood, const std::optional<std::pair<double, double>>& location,
+    std::string& error, int timeout_ms) {
+  std::vector<uint8_t> command{kCmdSendSelfAdvert,
+      static_cast<uint8_t>(flood ? 1 : 0), kSelfAdvertLocationExtension,
+      static_cast<uint8_t>(location.has_value() ? 1 : 0)};
+  if (location) {
+    const auto [latitude, longitude] = *location;
+    if (!std::isfinite(latitude) || !std::isfinite(longitude) ||
+        latitude < -90.0 || latitude > 90.0 ||
+        longitude < -180.0 || longitude > 180.0) {
+      error = "invalid Advert coordinates";
+      return false;
+    }
+    const int32_t lat = static_cast<int32_t>(latitude * 1000000.0);
+    const int32_t lon = static_cast<int32_t>(longitude * 1000000.0);
+    appendU32(command, static_cast<uint32_t>(lat));
+    appendU32(command, static_cast<uint32_t>(lon));
+  }
+  if (!sendCommand(command, error)) return false;
   std::vector<uint8_t> response;
   return waitResponse(0, response, timeout_ms, error);
 }

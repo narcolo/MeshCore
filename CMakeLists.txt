@@ -220,6 +220,8 @@ else()
     ${RADIOLIB_SOURCES}
     ${MC}/platform/linux/radio/LinuxRadioLibHal.cpp
     ${MC}/platform/linux/radio/LinuxSX1262Init.cpp
+    ${MC}/platform/linux/radio/CapGpsLocationProvider.cpp
+    ${MC}/platform/linux/radio/CapGpsSensorManager.cpp
     ${MC}/platform/linux/radio/target.cpp
     ${MC}/platform/linux/sim_reused/LocationProviderKeyFunction.cpp
   )
@@ -373,6 +375,27 @@ if(MESHCORE_LINUX_TCP_TESTS)
     ${MC}/platform/linux/app/CompanionTools.cpp)
   target_include_directories(linux-companion-tools-test PRIVATE ${MC}/platform/linux/app)
   add_test(NAME linux-companion-tools COMMAND linux-companion-tools-test)
+  add_executable(linux-cap-gnss-test
+    ${MC}/tests/linux_cap_gnss_test.cpp
+    ${MC}/platform/linux/radio/CapGpsLocationProvider.cpp
+    ${MC}/platform/linux/radio/CapGpsSensorManager.cpp
+    ${MC}/platform/linux/thirdparty/cayennelpp/CayenneLPP.cpp
+    ${MC}/platform/linux/thirdparty/cayennelpp/CayenneLPPPolyline.cpp
+    ${MC}/platform/linux/sim_reused/LocationProviderKeyFunction.cpp)
+  target_include_directories(linux-cap-gnss-test PRIVATE
+    ${MC}/platform/linux/radio
+    ${MC}/platform/linux/arduino_shim
+    ${MC}/platform/linux/thirdparty/cayennelpp
+    ${MC}/platform/linux/thirdparty/crypto
+    ${MC}/platform/linux/thirdparty/arduinojson
+    ${MC}/lib/ed25519
+    ${MC}/src
+    ${MC}/examples/companion_radio)
+  target_compile_options(linux-cap-gnss-test PRIVATE
+    $<$<COMPILE_LANGUAGE:CXX>:-include;${MC}/platform/linux/arduino_shim/Arduino.h>)
+  target_compile_definitions(linux-cap-gnss-test PRIVATE
+    MESHCORE_CAP_GNSS_FIXTURE="${MC}/tests/fixtures/cap_gnss_nmea.txt")
+  add_test(NAME linux-cap-gnss COMMAND linux-cap-gnss-test)
   add_executable(linux-notification-chime-test
     ${MC}/tests/linux_notification_chime_test.cpp
     ${MC}/platform/linux/audio/ChisperC7.cpp)
@@ -407,6 +430,18 @@ if(MESHCORE_LINUX_TCP_TESTS)
       $<$<COMPILE_LANGUAGE:CXX>:-include;${MC}/platform/linux/arduino_shim/Arduino.h>)
     target_link_libraries(linux-companion-message-queue-test PRIVATE mc_core)
     add_test(NAME linux-companion-message-queue COMMAND linux-companion-message-queue-test)
+    add_executable(linux-companion-advert-location-test
+      ${MC}/tests/linux_companion_advert_location_test.cpp)
+    target_include_directories(linux-companion-advert-location-test PRIVATE
+      ${MC}/platform/linux/arduino_shim
+      ${MC}/platform/linux/sim_reused
+      ${MC}/examples/companion_radio
+      ${MC}/src)
+    target_compile_options(linux-companion-advert-location-test PRIVATE
+      -funsigned-char
+      $<$<COMPILE_LANGUAGE:CXX>:-include;${MC}/platform/linux/arduino_shim/Arduino.h>)
+    target_link_libraries(linux-companion-advert-location-test PRIVATE mc_core)
+    add_test(NAME linux-companion-advert-location COMMAND linux-companion-advert-location-test)
   endif()
   add_executable(linux-repeater-login-store-test
     ${MC}/tests/linux_repeater_login_store_test.cpp

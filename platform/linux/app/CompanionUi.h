@@ -26,7 +26,10 @@ namespace meshcore_linux {
 
 enum class UiScreen { Channels, ChannelManagement, Contacts, Tools, RepeaterDiscovery, ContactActions, ContactRoute, RepeaterLogin,
                       RepeaterPassword, LoginTimeoutActions, ResetPathConfirm,
-                      RepeaterStatus, RepeaterNeighbours, Conversation, Service, KeyboardSettings,
+                      RepeaterStatus, RepeaterNeighbours, GnssStatus, SharePositionDestinations,
+                      SharePositionConfirm, SharePositionWaiting, SharePositionResult,
+                      AdvertLocationChoice, AdvertLocationWaiting, AdvertLocationFallback,
+                      Conversation, Service, KeyboardSettings,
                       LanguageSettings, ThemeSettings, About };
 enum class UiKey { Up, Down, Left, Right, Enter, Send, Back, Backspace, Delete, Tab, PageUp, PageDown, Home, End, Actions, Service, Refresh };
 enum class ServiceAction { None, Start, Stop, Enable, Disable };
@@ -43,6 +46,13 @@ struct UiMessage {
   uint8_t path_len = 0xff;
   uint32_t received_timestamp = 0;
   uint64_t diagnostic_id = 0;
+};
+
+struct SharePositionDestination {
+  bool channel = false;
+  uint8_t channel_index = 0;
+  std::string public_key;
+  std::string name;
 };
 
 class CompanionUi {
@@ -80,6 +90,33 @@ class CompanionUi {
     return row_y >= 0 && row_y + 25 <= lv_obj_get_height(content_);
   }
   size_t toolsSelectionForTest() const { return tools_selection_; }
+  size_t shareDestinationCountForTest() const { return share_destinations_.size(); }
+  size_t shareDestinationSelectionForTest() const { return share_destination_selection_; }
+  size_t shareConfirmSelectionForTest() const { return share_confirm_selection_; }
+  bool shareActiveForTest() const { return share_active_; }
+  bool shareTemporaryGpsForTest() const { return share_temporary_gps_; }
+  const std::string& shareResultForTest() const { return share_result_key_; }
+  void expireShareWaitForTest() {
+    share_deadline_ = std::chrono::steady_clock::now();
+    pollCompanion(0);
+  }
+  void pollShareNowForTest() {
+    share_next_poll_ = std::chrono::steady_clock::now();
+    pollCompanion(0);
+  }
+  size_t advertLocationSelectionForTest() const { return advert_location_selection_; }
+  size_t advertFallbackSelectionForTest() const { return advert_fallback_selection_; }
+  bool advertLocationActiveForTest() const { return advert_location_active_; }
+  bool advertTemporaryGpsForTest() const { return advert_temporary_gps_; }
+  void expireAdvertLocationForTest() {
+    advert_location_deadline_ = std::chrono::steady_clock::now();
+    pollCompanion(0);
+  }
+  void pollAdvertLocationNowForTest() {
+    advert_next_poll_ = std::chrono::steady_clock::now();
+    pollCompanion(0);
+  }
+  const std::optional<GnssStatus>& gnssStatusForTest() const { return gnss_status_; }
   const std::string& toolsResultForTest() const { return tools_result_key_; }
   void setIncomingMessageActivityCallback(std::function<void(const char*)> callback) {
     incoming_message_activity_ = std::move(callback);
@@ -186,6 +223,14 @@ class CompanionUi {
   void renderResetPathConfirm();
   void renderRepeaterStatus();
   void renderRepeaterNeighbours();
+  void renderGnssStatus();
+  void renderSharePositionDestinations();
+  void renderSharePositionConfirm();
+  void renderSharePositionWaiting();
+  void renderSharePositionResult();
+  void renderAdvertLocationChoice();
+  void renderAdvertLocationWaiting();
+  void renderAdvertLocationFallback();
   void renderConversation();
   void renderService();
   void renderKeyboardSettings();
@@ -219,6 +264,30 @@ class CompanionUi {
   void handleRepeaterStatusEvent(const Event& event);
   void requestRepeaterNeighbours(uint16_t offset = 0);
   void handleRepeaterNeighboursEvent(const Event& event);
+  void requestGnssStatus();
+  void requestSetupGpsStatus();
+  void toggleSetupGps();
+  void handleGnssStatusEvent(const Event& event);
+  void beginSharePosition();
+  void chooseShareDestination();
+  void confirmSharePosition();
+  void requestShareGnssStatus();
+  void handleShareGnssStatus(const GnssStatus& status);
+  void startShareGpsOneShot();
+  void cancelSharePosition(const char* result_key, bool return_to_tools = true);
+  void sendSharePosition(const GnssStatus& status);
+  bool freshShareFix(const GnssStatus& status) const;
+  void beginAdvertLocationChoice(bool flood);
+  void chooseAdvertLocationOption();
+  void beginAdvertLocationWait();
+  void requestAdvertGnssStatus();
+  void handleAdvertGnssStatus(const GnssStatus& status);
+  std::optional<std::pair<double, double>> cachedFreshGnssLocation() const;
+  void startAdvertGpsOneShot();
+  void showAdvertNoFix();
+  void cancelAdvertLocation();
+  void stopTemporaryAdvertGps();
+  void sendAdvertWithLocation(const std::optional<std::pair<double, double>>& location);
   void saveLoginAfterSuccess();
   void sendDraft();
   void drainIncomingQueue();
@@ -307,6 +376,50 @@ class CompanionUi {
   size_t contact_action_selection_ = 0;
   size_t contact_action_offset_ = 0;
   size_t tools_selection_ = 0;
+  std::vector<SharePositionDestination> share_destinations_;
+  size_t share_destination_selection_ = 0;
+  size_t share_destination_offset_ = 0;
+  SharePositionDestination share_destination_;
+  size_t share_confirm_selection_ = 1; // Cancel is selected until explicitly moved to Send.
+  std::string share_result_key_;
+  std::string share_result_detail_;
+  bool share_temporary_gps_ = false;
+  bool share_gps_on_before_ = false;
+  bool share_gps_preference_on_ = false;
+  bool share_initial_status_seen_ = false;
+  bool share_active_ = false;
+  bool share_send_started_ = false;
+  bool share_status_pending_ = false;
+  bool share_command_pending_ = false;
+  std::chrono::steady_clock::time_point share_deadline_{};
+  std::chrono::steady_clock::time_point share_command_deadline_{};
+  std::chrono::steady_clock::time_point share_next_poll_{};
+  size_t advert_location_selection_ = 2; // Cancel is the safe default.
+  size_t advert_fallback_selection_ = 1; // Cancel is the safe default.
+  bool advert_flood_mode_ = false;
+  bool advert_location_active_ = false;
+  bool advert_send_started_ = false;
+  bool advert_temporary_gps_ = false;
+  bool advert_status_pending_ = false;
+  bool advert_command_pending_ = false;
+  bool advert_initial_status_seen_ = false;
+  bool advert_gps_was_on_ = false;
+  std::chrono::steady_clock::time_point advert_location_deadline_{};
+  std::chrono::steady_clock::time_point advert_command_deadline_{};
+  std::chrono::steady_clock::time_point advert_next_poll_{};
+  std::optional<GnssStatus> gnss_status_;
+  std::string gnss_status_error_;
+  bool gnss_request_pending_ = false;
+  bool setup_gps_status_pending_ = false;
+  bool setup_gps_action_pending_ = false;
+  bool setup_gps_enabled_ = false;
+  bool setup_gps_busy_ = false;
+  bool setup_gps_error_ = false;
+  std::chrono::steady_clock::time_point setup_gps_deadline_{};
+  std::chrono::steady_clock::time_point gnss_request_deadline_{};
+  std::chrono::steady_clock::time_point gnss_next_refresh_{};
+  std::chrono::steady_clock::time_point gnss_last_response_{};
+  lv_obj_t* gnss_age_label_ = nullptr;
   std::string tools_result_key_;
   bool tools_result_error_ = false;
   size_t repeater_discovery_selection_ = 0;

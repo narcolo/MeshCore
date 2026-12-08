@@ -127,8 +127,8 @@ int main(int argc, char** argv) {
     about_ui.setAppVersionForTest(release_version);
     about_ui.setServiceState("Stopped", false, false, false);
     about_ui.key(UiKey::Service);
-    for (int i = 0; i < 6; ++i) about_ui.key(UiKey::Down);
-    assert(about_ui.serviceSelectionForTest() == 6);
+    for (int i = 0; i < 7; ++i) about_ui.key(UiKey::Down);
+    assert(about_ui.serviceSelectionForTest() == 7);
     assert(saveSimulatorScreenshot(out + "/setup-about-en-320x170.ppm"));
     about_ui.key(UiKey::Enter);
     assert(about_ui.screen() == UiScreen::About);
@@ -137,7 +137,7 @@ int main(int argc, char** argv) {
     assert(saveSimulatorScreenshot(out + "/about-en-320x170.ppm"));
     about_ui.key(UiKey::Back);
     assert(about_ui.screen() == UiScreen::Service);
-    assert(about_ui.serviceSelectionForTest() == 6);
+    assert(about_ui.serviceSelectionForTest() == 7);
 
     // Polish localization changes both the Setup row and standard Esc footer.
     about_ui.key(UiKey::Up);
@@ -150,13 +150,13 @@ int main(int argc, char** argv) {
     about_ui.key(UiKey::Back);
     about_ui.key(UiKey::Down);
     about_ui.key(UiKey::Down);
-    assert(about_ui.serviceSelectionForTest() == 6);
+    assert(about_ui.serviceSelectionForTest() == 7);
     about_ui.key(UiKey::Enter);
     assert(about_ui.screen() == UiScreen::About);
     assert(saveSimulatorScreenshot(out + "/about-pl-320x170.ppm"));
     about_ui.key(UiKey::Back);
     assert(about_ui.screen() == UiScreen::Service);
-    assert(about_ui.serviceSelectionForTest() == 6);
+    assert(about_ui.serviceSelectionForTest() == 7);
   }
 
   // Theme selection is applied and persisted as soon as F/X changes the
@@ -172,7 +172,7 @@ int main(int argc, char** argv) {
         KeyboardLayout::PolishProgrammer, error));
     CompanionUi theme_ui(theme_client, {{0, "Public"}}, theme_state, std::vector<uint8_t>(32, 0x77));
     theme_ui.key(UiKey::Service);
-    for (int i = 0; i < 5; ++i) theme_ui.key(UiKey::Down);
+    for (int i = 0; i < 6; ++i) theme_ui.key(UiKey::Down);
     theme_ui.key(UiKey::Enter);
     assert(theme_ui.screen() == UiScreen::ThemeSettings);
     theme_ui.key(UiKey::Down);
@@ -181,13 +181,13 @@ int main(int argc, char** argv) {
     assert(theme_ui.keyboardLayout() == KeyboardLayout::PolishProgrammer);
     assert(saveSimulatorScreenshot(out + "/theme-settings-dusk-320x170.ppm"));
     theme_ui.key(UiKey::Back);
-    assert(theme_ui.screen() == UiScreen::Service && theme_ui.serviceSelectionForTest() == 5);
+    assert(theme_ui.screen() == UiScreen::Service && theme_ui.serviceSelectionForTest() == 6);
     theme_ui.key(UiKey::Enter);
     theme_ui.key(UiKey::Down);
     assert(theme_ui.theme() == UiTheme::Paper);
     assert(ThemeStore(theme_state + "/theme").load() == UiTheme::Paper);
     theme_ui.key(UiKey::Back);
-    assert(theme_ui.serviceSelectionForTest() == 5);
+    assert(theme_ui.serviceSelectionForTest() == 6);
     CompanionUi theme_reloaded(theme_client, {{0, "Public"}}, theme_state,
                                std::vector<uint8_t>(32, 0x77));
     assert(theme_reloaded.theme() == UiTheme::Paper);
@@ -347,6 +347,8 @@ int main(int argc, char** argv) {
   }
   {
     assert(uiDictionariesHaveSameKeys());
+    assert(uiText(kEnglishLanguage, "tools.gnss") == "GNSS Status");
+    assert(uiText(kPolishLanguage, "tools.gnss") == "Status GNSS");
     assert(!uiLanguages().empty());
     assert(uiLanguages()[uiLanguageIndex(kEnglishLanguage)].id == kEnglishLanguage);
     assert(uiLanguages()[uiLanguageIndex(kPolishLanguage)].id == kPolishLanguage);
@@ -430,7 +432,7 @@ int main(int argc, char** argv) {
     localized.key(UiKey::Right);
     localized.key(UiKey::Right);
     localized.key(UiKey::Right);
-    for (int i = 0; i < 4; ++i) localized.key(UiKey::Down);
+    for (int i = 0; i < 5; ++i) localized.key(UiKey::Down);
     localized.key(UiKey::Enter);
     assert(localized.screen() == UiScreen::LanguageSettings);
     localized.key(UiKey::Down);
@@ -463,7 +465,7 @@ int main(int argc, char** argv) {
     assert(saveSimulatorScreenshot(out + "/polish-editor-320x170.ppm"));
     const size_t selected_channel = localized.selectedChannel();
     localized.key(UiKey::Service);
-    for (int i = 0; i < 4; ++i) localized.key(UiKey::Down);
+    for (int i = 0; i < 5; ++i) localized.key(UiKey::Down);
     localized.key(UiKey::Enter);
     assert(localized.screen() == UiScreen::LanguageSettings);
     localized.key(UiKey::Up);
@@ -997,7 +999,15 @@ int main(int argc, char** argv) {
     assert(advert_keyboard.dispatchKeyEvent(KEY_F, 1, false, false, advert_ui));
     assert(advert_ui.toolsSelectionForTest() == 0 && advert_io.outgoing.empty());
     assert(advert_keyboard.dispatchKeyEvent(KEY_ENTER, 1, false, false, advert_ui));
-    assert((advert_io.outgoing == std::vector<std::vector<uint8_t>>{{7, 1}}));
+    assert(advert_io.outgoing.empty() && advert_ui.screen() == UiScreen::AdvertLocationChoice);
+    assert(advert_keyboard.dispatchKeyEvent(KEY_ENTER, 0, false, false, advert_ui));
+    assert(advert_ui.advertLocationSelectionForTest() == 2);
+    assert(advert_keyboard.dispatchKeyEvent(KEY_F, 1, false, false, advert_ui));
+    assert(advert_ui.advertLocationSelectionForTest() == 1);
+    assert(advert_keyboard.dispatchKeyEvent(KEY_F, 1, false, false, advert_ui));
+    assert(advert_ui.advertLocationSelectionForTest() == 0);
+    assert(advert_keyboard.dispatchKeyEvent(KEY_ENTER, 1, false, false, advert_ui));
+    assert((advert_io.outgoing == std::vector<std::vector<uint8_t>>{{7, 1, 0x4c, 0}}));
     assert(advert_ui.toolsResultForTest() == "tools.flood_accepted");
     assert(advert_keyboard.dispatchKeyEvent(KEY_ENTER, 2, false, false, advert_ui));
     assert(advert_io.outgoing.size() == 1);
@@ -1005,8 +1015,13 @@ int main(int argc, char** argv) {
     assert(advert_keyboard.dispatchKeyEvent(KEY_X, 1, false, false, advert_ui));
     assert(advert_ui.toolsSelectionForTest() == 1 && advert_io.outgoing.size() == 1);
     assert(advert_keyboard.dispatchKeyEvent(KEY_ENTER, 1, false, false, advert_ui));
+    assert(advert_ui.screen() == UiScreen::AdvertLocationChoice && advert_io.outgoing.size() == 1);
+    assert(advert_keyboard.dispatchKeyEvent(KEY_ENTER, 0, false, false, advert_ui));
+    assert(advert_keyboard.dispatchKeyEvent(KEY_F, 1, false, false, advert_ui));
+    assert(advert_keyboard.dispatchKeyEvent(KEY_F, 1, false, false, advert_ui));
+    assert(advert_keyboard.dispatchKeyEvent(KEY_ENTER, 1, false, false, advert_ui));
     assert(advert_io.outgoing.size() == 2 && advert_io.outgoing.back() ==
-           std::vector<uint8_t>({7, 0}));
+           std::vector<uint8_t>({7, 0, 0x4c, 0}));
     assert(advert_ui.toolsResultForTest() == "tools.zero_accepted");
     assert(advert_keyboard.dispatchKeyEvent(KEY_ENTER, 0, false, false, advert_ui));
     assert(advert_keyboard.dispatchKeyEvent(KEY_X, 1, false, false, advert_ui));
@@ -1016,6 +1031,11 @@ int main(int argc, char** argv) {
     advert_io.on_send = [&](const std::vector<uint8_t>& command) {
       if (!command.empty() && command[0] == 7) advert_io.incoming.push_back({1, 6});
     };
+    assert(advert_keyboard.dispatchKeyEvent(KEY_ENTER, 1, false, false, advert_ui));
+    assert(advert_ui.screen() == UiScreen::AdvertLocationChoice && advert_io.outgoing.size() == 2);
+    assert(advert_keyboard.dispatchKeyEvent(KEY_ENTER, 0, false, false, advert_ui));
+    assert(advert_keyboard.dispatchKeyEvent(KEY_F, 1, false, false, advert_ui));
+    assert(advert_keyboard.dispatchKeyEvent(KEY_F, 1, false, false, advert_ui));
     assert(advert_keyboard.dispatchKeyEvent(KEY_ENTER, 1, false, false, advert_ui));
     assert(advert_io.outgoing.size() == 3 &&
            advert_ui.toolsResultForTest() == "tools.advert_error");
@@ -1133,6 +1153,288 @@ int main(int argc, char** argv) {
     assert(failed_ui.repeaterDiscoveryState() == RepeaterDiscoveryState::CommandError);
     assert(failed_ui.repeaterDiscoveryMessage() == "Companion transport write failed");
     assert(saveSimulatorScreenshot(out + "/repeater-discovery-error-320x170.ppm"));
+  }
+
+  // Opening Tools and navigating to GNSS is read-only. Enter sends only the
+  // local gps diag CLI command; it never sends an Advert or telemetry packet.
+  {
+    FakeTransport gnss_io;
+    CompanionTools gnss_client(gnss_io);
+    const std::string state = out + "/gnss-screen-state";
+    std::filesystem::remove_all(state);
+    CompanionUi gnss_ui(gnss_client, {{0, "Public"}}, state,
+                       std::vector<uint8_t>(32, 0x58));
+    gnss_ui.key(UiKey::Right);
+    gnss_ui.key(UiKey::Right);
+    assert(gnss_ui.screen() == UiScreen::Tools && gnss_io.outgoing.empty());
+    gnss_ui.key(UiKey::Down);
+    gnss_ui.key(UiKey::Down);
+    gnss_ui.key(UiKey::Down);
+    assert(gnss_io.outgoing.empty());
+    gnss_ui.key(UiKey::Enter);
+    assert(gnss_ui.screen() == UiScreen::GnssStatus);
+    assert(gnss_io.outgoing.size() == 1 &&
+           gnss_io.outgoing[0] == std::vector<uint8_t>({66, 'g', 'p', 's', ' ', 'd', 'i', 'a', 'g'}));
+    assert(gnss_ui.gnssStatusForTest()->state == GnssFixState::Searching);
+    assert(saveSimulatorScreenshot(out + "/gnss-status-searching-320x170.ppm"));
+    const std::string reply = "req:0 available:1 state:valid sats:7 lat:51.466667 lon:-0.116667 age_ms:400 error:none";
+    gnss_io.incoming.emplace_back(std::vector<uint8_t>{29});
+    gnss_io.incoming.back().insert(gnss_io.incoming.back().end(), reply.begin(), reply.end());
+    gnss_ui.pollCompanion(0);
+    assert(gnss_ui.gnssStatusForTest()->state == GnssFixState::FixValid);
+    assert(gnss_ui.gnssStatusForTest()->satellites_used == 7);
+    assert(gnss_ui.gnssStatusForTest()->latitude.has_value());
+    assert(saveSimulatorScreenshot(out + "/gnss-status-320x170.ppm"));
+    gnss_ui.key(UiKey::Refresh);
+    assert(gnss_io.outgoing.size() == 2 &&
+           gnss_io.outgoing.back() == std::vector<uint8_t>({66, 'g', 'p', 's', ' ', 'd', 'i', 'a', 'g'}));
+    const std::string unavailable =
+        "req:0 available:0 state:unavailable sats:0 error:busy";
+    gnss_io.incoming.emplace_back(std::vector<uint8_t>{29});
+    gnss_io.incoming.back().insert(gnss_io.incoming.back().end(), unavailable.begin(), unavailable.end());
+    gnss_ui.pollCompanion(0);
+    assert(gnss_ui.gnssStatusForTest()->state == GnssFixState::ReceiverUnavailable);
+    assert(gnss_ui.gnssStatusForTest()->error == "busy");
+    assert(saveSimulatorScreenshot(out + "/gnss-status-unavailable-320x170.ppm"));
+    gnss_ui.key(UiKey::Back);
+    assert(gnss_ui.screen() == UiScreen::Tools);
+  }
+
+  // Sharing a position requires destination selection plus an explicit Send
+  // confirmation. Synthetic coordinates exercise the normal channel/DM APIs;
+  // a temporary GPS start is the Companion's non-persistent `gps once` path.
+  {
+    auto cli = [](const std::string& text) {
+      std::vector<uint8_t> frame{29};
+      frame.insert(frame.end(), text.begin(), text.end());
+      return frame;
+    };
+    auto clickToolsShare = [&](CompanionUi& ui) {
+      ui.key(UiKey::Right);
+      ui.key(UiKey::Right);
+      assert(ui.screen() == UiScreen::Tools);
+      for (int i = 0; i < 4; ++i) ui.key(UiKey::Down);
+      assert(ui.toolsSelectionForTest() == 4);
+      ui.key(UiKey::Enter);
+      assert(ui.screen() == UiScreen::SharePositionDestinations);
+      assert(saveSimulatorScreenshot(out + "/share-position-destinations-320x170.ppm"));
+    };
+    auto openChannelConfirmation = [&](CompanionUi& ui) {
+      clickToolsShare(ui);
+      assert(ui.shareDestinationCountForTest() >= 1);
+      ui.key(UiKey::Enter); // Public
+      assert(ui.screen() == UiScreen::SharePositionConfirm);
+      assert(ui.shareConfirmSelectionForTest() == 1); // Cancel is the safe default.
+      assert(saveSimulatorScreenshot(out + "/share-position-confirm-320x170.ppm"));
+      ui.key(UiKey::Up); // Explicitly focus Send.
+      assert(saveSimulatorScreenshot(out + "/share-position-confirm-send-320x170.ppm"));
+      ui.key(UiKey::Enter);
+      assert(ui.screen() == UiScreen::SharePositionWaiting && ui.shareActiveForTest());
+    };
+    auto configured = [](const std::vector<uint8_t>& frame, const std::string& command) {
+      return frame.size() == command.size() + 1 && frame[0] == 66 &&
+          std::equal(command.begin(), command.end(), frame.begin() + 1);
+    };
+    Contact peer;
+    std::vector<uint8_t> peer_key(32, 0x37);
+    peer.name = "Fictional Relay";
+    peer.type = 1;
+    peer.public_key = hex(peer_key.data(), peer_key.size());
+
+    // GPS Off: one shot starts without changing the saved preference; a fresh
+    // fix sends exactly one channel message and restores Off.
+    {
+      const std::string state = out + "/share-position-channel-state";
+      std::filesystem::remove_all(state);
+      FakeTransport io;
+      CompanionTools tools(io);
+      CompanionUi ui(tools, {{0, "Public", std::vector<uint8_t>(16, 0x61)}},
+                     state, std::vector<uint8_t>(32, 0x62));
+      ui.setContacts({peer});
+      ui.setLocalNodeName("Cardputer Zero");
+      ui.setStatusHeaderForTest({"12:34", 77, false, true});
+      int diag = 0;
+      io.on_send = [&](const std::vector<uint8_t>& command) {
+        if (configured(command, "gps diag")) {
+          ++diag;
+          io.incoming.push_back(cli(diag == 1
+              ? "req:0 enabled:0 available:1 state:off sats:0 error:none"
+              : "req:0 enabled:0 available:1 state:valid sats:8 lat:51.12345 lon:-0.12345 age_ms:350 error:none"));
+        } else if (configured(command, "gps once")) {
+          io.incoming.push_back(cli("OK - turning on and acquiring"));
+        } else if (configured(command, "gps off")) {
+          io.incoming.push_back(cli("OK"));
+        } else if (!command.empty() && command[0] == 3) {
+          io.incoming.push_back({0});
+        }
+      };
+      assert(io.outgoing.empty());
+      clickToolsShare(ui);
+      assert(io.outgoing.empty()); // Opening Tools and choosing a destination are silent.
+      ui.key(UiKey::Enter);
+      ui.key(UiKey::Up);
+      ui.key(UiKey::Enter);
+      assert(io.outgoing.size() == 1 && configured(io.outgoing[0], "gps diag"));
+      ui.key(UiKey::Enter); // Repeated Enter while waiting cannot authorize another send.
+      ui.pollCompanion(0); // Off snapshot -> gps once
+      assert(io.outgoing.size() == 2 && configured(io.outgoing[1], "gps once"));
+      assert(ui.shareTemporaryGpsForTest());
+      ui.pollCompanion(0); // one-shot accepted
+      assert(saveSimulatorScreenshot(out + "/share-position-waiting-320x170.ppm"));
+      ui.pollCompanion(0); // next diagnostic reports synthetic valid fix; one channel send
+      assert(ui.screen() == UiScreen::SharePositionResult);
+      assert(ui.shareResultForTest() == "share.sent");
+      assert(diag == 2);
+      assert(io.outgoing.size() == 5);
+      assert(configured(io.outgoing[2], "gps diag"));
+      assert(io.outgoing[3].size() > 7 && io.outgoing[3][0] == 3);
+      const std::string sent_text(io.outgoing[3].begin() + 7, io.outgoing[3].end());
+      assert(sent_text == "[LOC]51.12345,-0.12345");
+      assert(configured(io.outgoing[4], "gps off"));
+      assert(!ui.shareTemporaryGpsForTest());
+      assert(saveSimulatorScreenshot(out + "/share-position-result-320x170.ppm"));
+    }
+
+    // GPS already On: fresh fix sends a DM immediately and leaves the receiver
+    // running. The plain-text [LOC] coordinate remains useful to both clients.
+    {
+      const std::string state = out + "/share-position-dm-state";
+      std::filesystem::remove_all(state);
+      FakeTransport io;
+      CompanionTools tools(io);
+      CompanionUi ui(tools, {{0, "Public", std::vector<uint8_t>(16, 0x61)}},
+                     state, std::vector<uint8_t>(32, 0x62));
+      ui.setContacts({peer});
+      ui.setLocalNodeName("Cardputer Zero");
+      ui.setStatusHeaderForTest({"12:34", 77, false, true});
+      io.on_send = [&](const std::vector<uint8_t>& command) {
+        if (configured(command, "gps diag")) {
+          io.incoming.push_back(cli("req:1 enabled:1 available:1 state:valid sats:6 lat:50.06143 lon:19.93658 age_ms:250 error:none"));
+        } else if (!command.empty() && command[0] == 2) {
+          io.incoming.push_back({6, 0, 0x34, 0x12, 0, 0, 0x10, 0, 0, 0});
+        }
+      };
+      clickToolsShare(ui);
+      assert(saveSimulatorScreenshot(out + "/share-position-dm-destinations-320x170.ppm"));
+      ui.key(UiKey::Down); // Chat contact, after Public.
+      ui.key(UiKey::Enter);
+      assert(ui.screen() == UiScreen::SharePositionConfirm);
+      assert(saveSimulatorScreenshot(out + "/share-position-dm-confirm-320x170.ppm"));
+      ui.key(UiKey::Up);
+      ui.key(UiKey::Enter);
+      ui.pollCompanion(0);
+      assert(ui.screen() == UiScreen::SharePositionResult && ui.shareResultForTest() == "share.sent");
+      assert(io.outgoing.size() == 2 && configured(io.outgoing[0], "gps diag"));
+      assert(io.outgoing[1][0] == 2);
+      const std::string sent_text(io.outgoing[1].begin() + 13, io.outgoing[1].end());
+      assert(sent_text == "[LOC]50.06143,19.93658 Cardputer Zero");
+      assert(!ui.shareTemporaryGpsForTest());
+    }
+
+    // Stale data is not shared. The UI waits for a new valid sample and does
+    // not toggle an already-on receiver.
+    {
+      FakeTransport io;
+      CompanionTools tools(io);
+      const std::string state = out + "/share-position-stale-state";
+      std::filesystem::remove_all(state);
+      CompanionUi ui(tools, {{0, "Public", std::vector<uint8_t>(16, 0x61)}}, state,
+                     std::vector<uint8_t>(32, 0x62));
+      ui.setStatusHeaderForTest({"12:34", 77, false, true});
+      int diag = 0;
+      io.on_send = [&](const std::vector<uint8_t>& command) {
+        if (configured(command, "gps diag")) {
+          ++diag;
+          io.incoming.push_back(cli(diag == 1
+              ? "req:1 enabled:1 available:1 state:stale sats:4 lat:51.00000 lon:-0.10000 age_ms:9000 error:none"
+              : "req:1 enabled:1 available:1 state:valid sats:7 lat:51.00001 lon:-0.10001 age_ms:400 error:none"));
+        } else if (!command.empty() && command[0] == 3) io.incoming.push_back({0});
+      };
+      openChannelConfirmation(ui);
+      ui.pollCompanion(0);
+      assert(io.outgoing.size() == 1 && ui.screen() == UiScreen::SharePositionWaiting);
+      ui.pollShareNowForTest();
+      assert(io.outgoing.size() == 3 && io.outgoing[1][0] == 66 && io.outgoing[2][0] == 3);
+      assert(ui.shareResultForTest() == "share.sent");
+    }
+
+    // Cancel and timeout during a temporary acquisition send no message and
+    // issue gps off. The device-side one-shot deadline covers a lost GUI.
+    {
+      for (bool lose_connection : {false, true}) {
+        FakeTransport io;
+        CompanionTools tools(io);
+        const std::string state = out + (lose_connection ? "/share-position-loss-state" : "/share-position-cancel-state");
+        std::filesystem::remove_all(state);
+        CompanionUi ui(tools, {{0, "Public", std::vector<uint8_t>(16, 0x61)}}, state,
+                       std::vector<uint8_t>(32, 0x62));
+        ui.setStatusHeaderForTest({"12:34", 77, false, true});
+        io.on_send = [&](const std::vector<uint8_t>& command) {
+          if (configured(command, "gps diag")) io.incoming.push_back(cli("req:0 enabled:0 available:1 state:off sats:0 error:none"));
+          else if (configured(command, "gps once")) io.incoming.push_back(cli("OK - turning on and acquiring"));
+          else if (configured(command, "gps off")) io.incoming.push_back(cli("OK"));
+        };
+        openChannelConfirmation(ui);
+        ui.pollCompanion(0); // Start temporary acquisition.
+        ui.pollCompanion(0); // Consume command acceptance.
+        assert(ui.shareTemporaryGpsForTest());
+        if (lose_connection) ui.updateStatusHeader(false);
+        else ui.key(UiKey::Back);
+        assert(!ui.shareActiveForTest() && !ui.shareTemporaryGpsForTest());
+        assert(ui.screen() == (lose_connection ? UiScreen::Tools : UiScreen::SharePositionResult));
+        assert(std::none_of(io.outgoing.begin(), io.outgoing.end(), [](const auto& frame) {
+          return !frame.empty() && (frame[0] == 2 || frame[0] == 3);
+        }));
+        assert(std::any_of(io.outgoing.begin(), io.outgoing.end(), [&](const auto& frame) {
+          return configured(frame, "gps off");
+        }));
+      }
+
+      FakeTransport io;
+      CompanionTools tools(io);
+      const std::string state = out + "/share-position-timeout-state";
+      std::filesystem::remove_all(state);
+      CompanionUi ui(tools, {{0, "Public", std::vector<uint8_t>(16, 0x61)}}, state,
+                     std::vector<uint8_t>(32, 0x62));
+      ui.setStatusHeaderForTest({"12:34", 77, false, true});
+      io.on_send = [&](const std::vector<uint8_t>& command) {
+        if (configured(command, "gps diag")) io.incoming.push_back(cli("req:0 enabled:0 available:1 state:off sats:0 error:none"));
+        else if (configured(command, "gps once")) io.incoming.push_back(cli("OK - turning on and acquiring"));
+        else if (configured(command, "gps off")) io.incoming.push_back(cli("OK"));
+      };
+      openChannelConfirmation(ui);
+      ui.pollCompanion(0);
+      ui.pollCompanion(0);
+      ui.expireShareWaitForTest();
+      assert(ui.shareResultForTest() == "share.timeout" && !ui.shareTemporaryGpsForTest());
+      assert(std::none_of(io.outgoing.begin(), io.outgoing.end(), [](const auto& frame) {
+        return !frame.empty() && (frame[0] == 2 || frame[0] == 3);
+      }));
+      assert(std::any_of(io.outgoing.begin(), io.outgoing.end(), [&](const auto& frame) {
+        return configured(frame, "gps off");
+      }));
+
+      // Out-of-range fix coordinates fail closed: no channel or DM send is
+      // queued when the Companion's diagnostic is malformed.
+      FakeTransport invalid_io;
+      CompanionTools invalid_tools(invalid_io);
+      const std::string invalid_state = out + "/share-position-invalid-state";
+      std::filesystem::remove_all(invalid_state);
+      CompanionUi invalid_ui(invalid_tools, {{0, "Public", std::vector<uint8_t>(16, 0x61)}},
+                             invalid_state, std::vector<uint8_t>(32, 0x62));
+      invalid_ui.setStatusHeaderForTest({"12:34", 77, false, true});
+      invalid_io.on_send = [&](const std::vector<uint8_t>& command) {
+        if (configured(command, "gps diag"))
+          invalid_io.incoming.push_back(cli("req:0 enabled:0 available:1 state:valid sats:6 lat:91.00000 lon:0.00000 age_ms:10 error:none"));
+        else if (configured(command, "gps off")) invalid_io.incoming.push_back(cli("OK"));
+      };
+      openChannelConfirmation(invalid_ui);
+      invalid_ui.pollCompanion(0);
+      assert(invalid_ui.shareResultForTest() == "share.gps_unavailable");
+      assert(std::none_of(invalid_io.outgoing.begin(), invalid_io.outgoing.end(), [](const auto& frame) {
+        return !frame.empty() && (frame[0] == 2 || frame[0] == 3);
+      }));
+    }
   }
 
   FakeTransport io;
@@ -1742,7 +2044,8 @@ int main(int argc, char** argv) {
   ui.key(UiKey::Enter);
   assert(ui.displaySleepTimeout() == 60 && ui.takeDisplaySleepTimeoutChanged());
   assert(saveSimulatorScreenshot(out + "/service-display-sleep-60-320x170.ppm"));
-  ui.key(UiKey::Down);
+  ui.key(UiKey::Down); // GPS receiver setting.
+  ui.key(UiKey::Down); // Keyboard setting.
   ui.key(UiKey::Enter);
   assert(ui.screen() == UiScreen::KeyboardSettings);
   ui.key(UiKey::Down);
@@ -1757,13 +2060,14 @@ int main(int argc, char** argv) {
   ui.key(UiKey::Enter);
   assert(ui.screen() == UiScreen::About);
   ui.key(UiKey::Back);
-  assert(ui.screen() == UiScreen::Service && ui.serviceSelectionForTest() == 6);
+  assert(ui.screen() == UiScreen::Service && ui.serviceSelectionForTest() == 7);
   ui.key(UiKey::Back);
   assert(ui.screen() == UiScreen::Conversation);
 
   // Service screen navigation exposes the saved layout without changing the
   // existing display-sleep row or the service start/autostart intents.
   ui.key(UiKey::Service);
+  ui.key(UiKey::Down);
   ui.key(UiKey::Down);
   ui.key(UiKey::Down);
   ui.key(UiKey::Down);
@@ -1791,7 +2095,7 @@ int main(int argc, char** argv) {
     std::filesystem::remove_all(keyboard_dir);
     CompanionUi keyboard_ui(keyboard_client, {{0, "Public"}}, keyboard_dir, identity_a);
     keyboard_ui.key(UiKey::Service);
-    for (int i = 0; i < 3; ++i) keyboard_ui.key(UiKey::Down);
+    for (int i = 0; i < 4; ++i) keyboard_ui.key(UiKey::Down);
     keyboard_ui.key(UiKey::Enter);
     keyboard_ui.key(UiKey::Down);
     keyboard_ui.key(UiKey::Enter);
@@ -3836,13 +4140,19 @@ int main(int argc, char** argv) {
           else if (!command.empty() && command[0] == 7) theme_io.incoming.push_back({0});
         };
         theme_ui.key(UiKey::Enter);
+        theme_ui.key(UiKey::Up); theme_ui.key(UiKey::Up); // Without coordinates
+        theme_ui.key(UiKey::Enter);
         assert(saveSimulatorScreenshot(prefix + "-tools-flood-accepted-320x170.ppm"));
         theme_ui.key(UiKey::Down);
+        theme_ui.key(UiKey::Enter);
+        theme_ui.key(UiKey::Up); theme_ui.key(UiKey::Up); // Without coordinates
         theme_ui.key(UiKey::Enter);
         assert(saveSimulatorScreenshot(prefix + "-tools-zero-accepted-320x170.ppm"));
         theme_ui.key(UiKey::Down);
         theme_io.send_enabled = false;
         theme_ui.key(UiKey::Up);
+        theme_ui.key(UiKey::Enter);
+        theme_ui.key(UiKey::Up); theme_ui.key(UiKey::Up);
         theme_ui.key(UiKey::Enter);
         assert(saveSimulatorScreenshot(prefix + "-tools-command-error-320x170.ppm"));
         theme_io.send_enabled = true;
@@ -3889,7 +4199,7 @@ int main(int argc, char** argv) {
         theme_ui.setServiceState("Stopped", false, false, false);
         assert(theme_ui.serviceSelectionForTest() == 0);
         assert(saveSimulatorScreenshot(prefix + "-setup-start-row-320x170.ppm"));
-        for (int i = 0; i < 5; ++i) theme_ui.key(UiKey::Down);
+        for (int i = 0; i < 6; ++i) theme_ui.key(UiKey::Down);
         assert(saveSimulatorScreenshot(prefix + "-setup-320x170.ppm"));
         theme_ui.key(UiKey::Down); // About row keeps the wrapped Companion status visible.
         assert(theme_ui.serviceSelectionVisibleForTest());
@@ -4034,6 +4344,291 @@ int main(int argc, char** argv) {
                          blocked_state, std::vector<uint8_t>(32, 0x71));
     error_ui.key(UiKey::Enter);
     assert(error_ui.statusForTest() == "History save failed");
+  }
+
+  // One-off Advert location choices are explicit, temporary, and do not
+  // change the stored GPS preference. Synthetic fixes exercise both routes.
+  {
+    auto cli = [](const std::string& text) {
+      std::vector<uint8_t> frame{29};
+      frame.insert(frame.end(), text.begin(), text.end());
+      return frame;
+    };
+    auto configured = [](const std::vector<uint8_t>& frame, const std::string& command) {
+      return frame.size() == command.size() + 1 && frame[0] == 66 &&
+          std::equal(command.begin(), command.end(), frame.begin() + 1);
+    };
+    auto enterTools = [](CompanionUi& ui) {
+      ui.key(UiKey::Right);
+      ui.key(UiKey::Right);
+      assert(ui.screen() == UiScreen::Tools);
+    };
+    auto openAdvertChoice = [&](CompanionUi& ui, FakeTransport& io, size_t tool_row) {
+      enterTools(ui);
+      assert(io.outgoing.empty()); // Opening Tools and navigating are silent.
+      for (size_t i = 0; i < tool_row; ++i) ui.key(UiKey::Down);
+      assert(io.outgoing.empty());
+      ui.key(UiKey::Enter);
+      assert(ui.screen() == UiScreen::AdvertLocationChoice);
+      assert(ui.advertLocationSelectionForTest() == 2); // Cancel by default.
+      assert(io.outgoing.empty());
+    };
+    auto latLonE6 = [](const std::vector<uint8_t>& frame) {
+      assert(frame.size() == 12 && frame[0] == 7 && frame[2] == 0x4c && frame[3] == 1);
+      auto read = [&](size_t at) {
+        uint32_t value = static_cast<uint32_t>(frame[at]) |
+            (static_cast<uint32_t>(frame[at + 1]) << 8) |
+            (static_cast<uint32_t>(frame[at + 2]) << 16) |
+            (static_cast<uint32_t>(frame[at + 3]) << 24);
+        return static_cast<int32_t>(value);
+      };
+      return std::pair<int32_t, int32_t>{read(4), read(8)};
+    };
+    const std::string base = out + "/advert-location-one-shot";
+    std::filesystem::remove_all(base);
+    const std::vector<Channel> one_channel{{0, "Public", std::vector<uint8_t>(16, 0x29)}};
+
+    // Reuse a still-fresh fix already displayed by GNSS Status. Choosing
+    // With coordinates must not start another receiver or diagnostic request.
+    {
+      FakeTransport io;
+      CompanionTools tools(io);
+      CompanionUi ui(tools, one_channel, base + "-cached-fresh", identity_a);
+      ui.setStatusHeaderForTest({"12:34", 77, false, true});
+      io.on_send = [&](const std::vector<uint8_t>& command) {
+        if (configured(command, "gps diag"))
+          io.incoming.push_back(cli("req:1 enabled:1 available:1 state:valid sats:7 lat:51.501234 lon:-0.141234 age_ms:200 error:none"));
+        else if (!command.empty() && command[0] == 7) io.incoming.push_back({0});
+      };
+      enterTools(ui);
+      for (int i = 0; i < 3; ++i) ui.key(UiKey::Down); // GNSS Status
+      ui.key(UiKey::Enter);
+      assert(ui.screen() == UiScreen::GnssStatus);
+      ui.pollCompanion(0);
+      assert(ui.gnssStatusForTest() && ui.gnssStatusForTest()->state == GnssFixState::FixValid);
+      assert(std::count_if(io.outgoing.begin(), io.outgoing.end(), [&](const auto& frame) {
+        return configured(frame, "gps diag");
+      }) == 1);
+      ui.key(UiKey::Back);
+      ui.key(UiKey::Up); ui.key(UiKey::Up); // Zero-hop Advert
+      ui.key(UiKey::Enter);
+      ui.key(UiKey::Up); // With coordinates
+      ui.key(UiKey::Enter);
+      assert(ui.screen() == UiScreen::Tools);
+      assert(io.outgoing.size() == 2 && io.outgoing[1][0] == 7 && io.outgoing[1][1] == 0);
+      const auto cached_location = latLonE6(io.outgoing[1]);
+      assert(cached_location.first == 51501234 && cached_location.second == -141234);
+      assert(std::count_if(io.outgoing.begin(), io.outgoing.end(), [&](const auto& frame) {
+        return configured(frame, "gps diag") || configured(frame, "gps once") ||
+               configured(frame, "gps on") || configured(frame, "gps off");
+      }) == 1);
+    }
+
+    // Flood without coordinates and repeated Enter: one explicit action,
+    // one accepted request, and the historical flood mode byte is retained.
+    {
+      FakeTransport io;
+      CompanionTools tools(io);
+      CompanionUi ui(tools, one_channel, base + "-no-location", identity_a);
+      ui.setStatusHeaderForTest({"12:34", 77, false, true});
+      io.on_send = [&](const std::vector<uint8_t>& command) {
+        if (command.size() >= 2 && command[0] == 7) io.incoming.push_back({0});
+      };
+      openAdvertChoice(ui, io, 0);
+      assert(saveSimulatorScreenshot(out + "/advert-location-choice-320x170.ppm"));
+      ui.key(UiKey::Back);
+      ui.key(UiKey::Enter); ui.key(UiKey::Up); ui.key(UiKey::Up); ui.key(UiKey::Enter);
+      ui.key(UiKey::Enter); // a repeat cannot create a second send
+      assert(io.outgoing.size() == 1 &&
+             io.outgoing[0] == std::vector<uint8_t>({7, 1, 0x4c, 0}));
+    }
+
+    // Stale data is rejected; the subsequent fresh sample is encoded in the
+    // zero-hop request as signed E6 coordinates.
+    {
+      FakeTransport io;
+      CompanionTools tools(io);
+      CompanionUi ui(tools, one_channel, base + "-stale-on", identity_a);
+      ui.setStatusHeaderForTest({"12:34", 77, false, true});
+      int diag = 0;
+      io.on_send = [&](const std::vector<uint8_t>& command) {
+        if (configured(command, "gps diag")) {
+          ++diag;
+          io.incoming.push_back(cli(diag == 1
+              ? "req:0 enabled:1 available:1 state:stale sats:5 lat:51.00000 lon:-0.10000 age_ms:12000 error:none"
+              : "req:0 enabled:1 available:1 state:valid sats:6 lat:51.123456 lon:-0.123456 age_ms:350 error:none"));
+        } else if (command.size() >= 2 && command[0] == 7) io.incoming.push_back({0});
+      };
+      openAdvertChoice(ui, io, 1);
+      ui.key(UiKey::Up); // With coordinates (Cancel is initially selected)
+      ui.key(UiKey::Enter);
+      assert(ui.screen() == UiScreen::AdvertLocationWaiting);
+      assert(io.outgoing.size() == 1 && configured(io.outgoing[0], "gps diag"));
+      assert(saveSimulatorScreenshot(out + "/advert-location-waiting-320x170.ppm"));
+      ui.pollCompanion(0); // stale initial response; request a fresh sample
+      ui.pollAdvertLocationNowForTest();
+      assert(diag == 2); // the second synthetic response is fresh
+      // The fresh fix transmits one zero-hop Advert.
+      assert(io.outgoing.size() == 3 && io.outgoing[2][0] == 7 && io.outgoing[2][1] == 0);
+      const auto zero_hop_location = latLonE6(io.outgoing[2]);
+      assert(zero_hop_location.first == 51123456 && zero_hop_location.second == -123456);
+      assert(ui.screen() == UiScreen::Tools);
+      ui.key(UiKey::Enter);
+      assert(io.outgoing.size() == 3);
+    }
+
+    // A fresh fix can be used as soon as the user selects With coordinates;
+    // GPS stays On and the action produces one Advert.
+    {
+      FakeTransport io;
+      CompanionTools tools(io);
+      CompanionUi ui(tools, one_channel, base + "-fresh-on", identity_a);
+      ui.setStatusHeaderForTest({"12:34", 77, false, true});
+      io.on_send = [&](const std::vector<uint8_t>& command) {
+        if (configured(command, "gps diag"))
+          io.incoming.push_back(cli("req:0 enabled:1 available:1 state:valid sats:8 lat:52.229770 lon:21.011780 age_ms:120 error:none"));
+        else if (command.size() >= 2 && command[0] == 7) io.incoming.push_back({0});
+      };
+      openAdvertChoice(ui, io, 1);
+      ui.key(UiKey::Up); ui.key(UiKey::Enter);
+      assert(ui.screen() == UiScreen::AdvertLocationWaiting);
+      ui.pollCompanion(0);
+      assert(io.outgoing.size() == 2 && configured(io.outgoing[0], "gps diag"));
+      assert(io.outgoing[1][0] == 7 && io.outgoing[1][1] == 0);
+      const auto fresh_location = latLonE6(io.outgoing[1]);
+      assert(fresh_location.first == 52229770 && fresh_location.second == 21011780);
+      assert(std::none_of(io.outgoing.begin(), io.outgoing.end(), [&](const auto& frame) {
+        return configured(frame, "gps on") || configured(frame, "gps off") ||
+               configured(frame, "gps once");
+      }));
+    }
+
+    // When GPS was Off, the GUI uses the temporary one-shot command and
+    // restores Off after sending. It does not update the persisted preference.
+    {
+      FakeTransport io;
+      CompanionTools tools(io);
+      CompanionUi ui(tools, one_channel, base + "-temporary-gps", identity_a);
+      ui.setStatusHeaderForTest({"12:34", 77, false, true});
+      int diag = 0;
+      io.on_send = [&](const std::vector<uint8_t>& command) {
+        if (configured(command, "gps diag")) {
+          ++diag;
+          io.incoming.push_back(cli(diag == 1
+              ? "req:0 enabled:0 available:1 state:off sats:0 error:none"
+              : "req:0 enabled:0 available:1 state:valid sats:4 lat:50.061430 lon:19.936580 age_ms:200 error:none"));
+        } else if (configured(command, "gps once")) {
+          io.incoming.push_back(cli("OK - turning on and acquiring"));
+        } else if (configured(command, "gps off")) {
+          io.incoming.push_back(cli("OK"));
+        } else if (command.size() >= 2 && command[0] == 7) io.incoming.push_back({0});
+      };
+      openAdvertChoice(ui, io, 0);
+      ui.key(UiKey::Up); ui.key(UiKey::Enter);
+      ui.pollCompanion(0); // Off -> temporary gps once
+      assert(io.outgoing.size() == 2 && configured(io.outgoing[1], "gps once"));
+      assert(ui.advertTemporaryGpsForTest());
+      ui.pollCompanion(0); // one-shot command accepted
+      ui.pollAdvertLocationNowForTest(); // start status poll
+      ui.pollCompanion(0); // fresh fix: Advert once, then restore Off
+      assert(io.outgoing.size() == 5);
+      assert(io.outgoing[3][0] == 7 && io.outgoing[3][1] == 1);
+      const auto flood_location = latLonE6(io.outgoing[3]);
+      assert(flood_location.first == 50061430 && flood_location.second == 19936580);
+      assert(configured(io.outgoing[4], "gps off"));
+      assert(!ui.advertTemporaryGpsForTest());
+    }
+
+    // Esc cancels an Off-state acquisition, sends no Advert, and releases the
+    // temporary receiver. The two-minute receiver lease covers a lost GUI.
+    {
+      FakeTransport io;
+      CompanionTools tools(io);
+      CompanionUi ui(tools, one_channel, base + "-cancel", identity_a);
+      ui.setStatusHeaderForTest({"12:34", 77, false, true});
+      io.on_send = [&](const std::vector<uint8_t>& command) {
+        if (configured(command, "gps diag"))
+          io.incoming.push_back(cli("req:0 enabled:0 available:1 state:off sats:0 error:none"));
+        else if (configured(command, "gps once")) io.incoming.push_back(cli("OK - turning on and acquiring"));
+        else if (configured(command, "gps off")) io.incoming.push_back(cli("OK"));
+      };
+      openAdvertChoice(ui, io, 1);
+      ui.key(UiKey::Up); ui.key(UiKey::Enter);
+      ui.pollCompanion(0); ui.pollCompanion(0);
+      assert(ui.advertTemporaryGpsForTest());
+      ui.key(UiKey::Back);
+      assert(!ui.advertLocationActiveForTest() && !ui.advertTemporaryGpsForTest());
+      assert(std::none_of(io.outgoing.begin(), io.outgoing.end(), [](const auto& frame) {
+        return !frame.empty() && frame[0] == 7;
+      }));
+      assert(std::any_of(io.outgoing.begin(), io.outgoing.end(), [&](const auto& frame) {
+        return configured(frame, "gps off");
+      }));
+    }
+
+    // A timeout does not send automatically. Cancel is selected by default;
+    // the user must select and confirm the no-coordinate fallback.
+    {
+      FakeTransport io;
+      CompanionTools tools(io);
+      CompanionUi ui(tools, one_channel, base + "-timeout", identity_a);
+      ui.setStatusHeaderForTest({"12:34", 77, false, true});
+      io.on_send = [&](const std::vector<uint8_t>& command) {
+        if (configured(command, "gps diag"))
+          io.incoming.push_back(cli("req:0 enabled:0 available:1 state:off sats:0 error:none"));
+        else if (configured(command, "gps once"))
+          io.incoming.push_back(cli("OK - turning on and acquiring"));
+        else if (configured(command, "gps off")) io.incoming.push_back(cli("OK"));
+        else if (command.size() >= 2 && command[0] == 7) io.incoming.push_back({0});
+      };
+      openAdvertChoice(ui, io, 1);
+      ui.key(UiKey::Up); ui.key(UiKey::Enter);
+      assert(ui.screen() == UiScreen::AdvertLocationWaiting);
+      ui.pollCompanion(0); ui.pollCompanion(0);
+      assert(ui.advertTemporaryGpsForTest());
+      ui.expireAdvertLocationForTest();
+      assert(ui.screen() == UiScreen::AdvertLocationFallback);
+      assert(ui.advertFallbackSelectionForTest() == 1);
+      assert(saveSimulatorScreenshot(out + "/advert-location-no-fix-320x170.ppm"));
+      assert(!ui.advertTemporaryGpsForTest());
+      assert(std::any_of(io.outgoing.begin(), io.outgoing.end(), [&](const auto& frame) {
+        return configured(frame, "gps off");
+      }));
+      assert(std::none_of(io.outgoing.begin(), io.outgoing.end(), [](const auto& frame) {
+        return !frame.empty() && frame[0] == 7;
+      }));
+      ui.key(UiKey::Enter);
+      assert(std::none_of(io.outgoing.begin(), io.outgoing.end(), [](const auto& frame) {
+        return !frame.empty() && frame[0] == 7;
+      }));
+    }
+
+    // The fallback is a separate explicit confirmation. With Cancel still
+    // selected, only moving to Send and pressing Enter emits no-location.
+    {
+      FakeTransport io;
+      CompanionTools tools(io);
+      CompanionUi ui(tools, one_channel, base + "-fallback-confirm", identity_a);
+      ui.setStatusHeaderForTest({"12:34", 77, false, true});
+      io.on_send = [&](const std::vector<uint8_t>& command) {
+        if (command.size() >= 2 && command[0] == 7) io.incoming.push_back({0});
+      };
+      openAdvertChoice(ui, io, 1);
+      ui.key(UiKey::Up); ui.key(UiKey::Enter);
+      ui.expireAdvertLocationForTest();
+      assert(ui.screen() == UiScreen::AdvertLocationFallback &&
+             ui.advertFallbackSelectionForTest() == 1);
+      assert(std::none_of(io.outgoing.begin(), io.outgoing.end(), [](const auto& frame) {
+        return !frame.empty() && frame[0] == 7;
+      }));
+      ui.key(UiKey::Up);
+      ui.key(UiKey::Enter);
+      assert(io.outgoing.back() == std::vector<uint8_t>({7, 0, 0x4c, 0}));
+      assert(std::count_if(io.outgoing.begin(), io.outgoing.end(), [](const auto& frame) {
+        return !frame.empty() && frame[0] == 7;
+      }) == 1);
+      assert(saveSimulatorScreenshot(out + "/advert-location-fallback-sent-320x170.ppm"));
+    }
   }
 
   return 0;

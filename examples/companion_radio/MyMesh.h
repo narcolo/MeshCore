@@ -204,6 +204,7 @@ public:
 private:
   friend class MyMeshIncomingQueueTestAccess;
   friend class MyMeshContactCapacityTestAccess;
+  friend class MyMeshAdvertLocationTestAccess;
   void writeOKFrame();
   void writeErrFrame(uint8_t err_code);
   void writeDisabledFrame();

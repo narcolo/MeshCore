@@ -11,13 +11,12 @@ inline SPIClass SPI;
 #include <helpers/radiolib/CustomSX1262Wrapper.h>
 #include "SimMainBoard.h"
 #include "SimRTCClock.h"
-#include "SimSensorManager.h"
-#include "SimLocationProvider.h"
+#include "CapGpsSensorManager.h"
 
 extern SimMainBoard board;
 extern CustomSX1262Wrapper radio_driver;
 extern SimRTCClock rtc_clock;
-extern SimSensorManager sensors;
+extern platform_linux::radio::CapGpsSensorManager sensors;
 
 bool radio_init();
 void radio_pump_interrupt();

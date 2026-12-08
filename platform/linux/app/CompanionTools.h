@@ -5,6 +5,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace meshcore_linux {
@@ -22,7 +23,7 @@ class FrameTransport {
 };
 
 enum class EventType { NewAdvert, AdvertUpdated, PathUpdated, SendConfirmed, MessageWaiting, StatusResponse,
-                       LoginSuccess, LoginFail, BinaryResponse, ControlData, TraceData,
+                       LoginSuccess, LoginFail, BinaryResponse, ControlData, TraceData, CliReply,
                        ContactDeleted, ContactsFull, Other };
 
 struct Event {
@@ -138,6 +139,18 @@ struct NeighboursRequestResult {
   uint32_t tag = 0;
 };
 
+enum class GnssFixState { ReceiverOff, ReceiverUnavailable, Searching, FixValid, FixStale };
+struct GnssStatus {
+  GnssFixState state = GnssFixState::ReceiverUnavailable;
+  std::optional<bool> enabled;
+  std::optional<bool> receiver_enabled;
+  int satellites_used = 0;
+  std::optional<double> latitude;
+  std::optional<double> longitude;
+  std::optional<uint64_t> fix_age_ms;
+  std::string error;
+};
+
 // Shared Linux app/runtime boundary. It speaks the official Companion
 // command frames; protocol behavior remains in the running firmware.
 class CompanionTools {
@@ -159,6 +172,21 @@ class CompanionTools {
   // Official CMD_SEND_SELF_ADVERT. The optional mode byte selects zero-hop
   // (0) or Flood (1); success means Companion accepted the request.
   bool sendSelfAdvert(bool flood, std::string& error, int timeout_ms = 2500);
+  // Backwards-compatible request extension for a one-off location policy.
+  // nullopt explicitly omits location; a pair is encoded as signed
+  // microdegrees in the standard Advert latitude/longitude fields.
+  bool sendSelfAdvertWithLocation(bool flood,
+      const std::optional<std::pair<double, double>>& location,
+      std::string& error, int timeout_ms = 2500);
+  // Read-only GNSS snapshot via the official v14 CMD_RUN_CLI_COMMAND and
+  // RESP_CODE_CLI_REPLY path. It reads only `gps diag`; it does not request
+  // telemetry, send an Advert, or alter location-sharing preferences.
+  bool requestGnssStatus(std::string& error);
+  bool setGpsEnabled(bool enabled, std::string& error);
+  // Start one acquisition without changing the saved GPS preference.
+  bool startGpsOneShot(std::string& error);
+  static bool decodeGnssStatus(const std::vector<uint8_t>& frame, GnssStatus& status,
+                               std::string& error);
   // Pulls one item from the official shared Companion offline queue. `available`
   // is false on RESP_CODE_NO_MORE_MESSAGES. This consumes that queue item.
   bool syncNextMessage(IncomingMessage& message, bool& available,

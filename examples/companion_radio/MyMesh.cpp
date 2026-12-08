@@ -1303,8 +1303,45 @@ void MyMesh::handleCmdFrame(size_t len) {
       writeErrFrame(ERR_CODE_ILLEGAL_ARG);
     }
   } else if (cmd_frame[0] == CMD_SEND_SELF_ADVERT) {
-    mesh::Packet* pkt;
-    if (_prefs.advert_loc_policy == ADVERT_LOC_NONE) {
+    // Length-2 requests retain the exact historical behavior for existing
+    // Companion clients. New clients may append the private one-off extension
+    // (marker, location-present, int32 latitude/longitude in microdegrees).
+    // This override is packet-local: it never changes advert.loc or prefs.
+    constexpr uint8_t one_off_location_marker = 0x4c;
+    bool explicit_location = false;
+    bool include_location = false;
+    int32_t latitude_e6 = 0;
+    int32_t longitude_e6 = 0;
+    if (len >= 3 && cmd_frame[2] == one_off_location_marker) {
+      if (len < 4 || cmd_frame[1] > 1 || cmd_frame[3] > 1 ||
+          (cmd_frame[3] == 0 && len != 4) ||
+          (cmd_frame[3] == 1 && len != 12)) {
+        writeErrFrame(ERR_CODE_ILLEGAL_ARG);
+        return;
+      }
+      explicit_location = true;
+      include_location = cmd_frame[3] == 1;
+      if (include_location) {
+        memcpy(&latitude_e6, &cmd_frame[4], sizeof(latitude_e6));
+        memcpy(&longitude_e6, &cmd_frame[8], sizeof(longitude_e6));
+        if (latitude_e6 < -90000000 || latitude_e6 > 90000000 ||
+            longitude_e6 < -180000000 || longitude_e6 > 180000000) {
+          writeErrFrame(ERR_CODE_ILLEGAL_ARG);
+          return;
+        }
+      }
+    }
+
+    mesh::Packet* pkt = nullptr;
+    if (explicit_location) {
+      if (include_location) {
+        pkt = createSelfAdvert(_prefs.node_name,
+            static_cast<double>(latitude_e6) / 1000000.0,
+            static_cast<double>(longitude_e6) / 1000000.0);
+      } else {
+        pkt = createSelfAdvert(_prefs.node_name);
+      }
+    } else if (_prefs.advert_loc_policy == ADVERT_LOC_NONE) {
       pkt = createSelfAdvert(_prefs.node_name);
     } else {
       pkt = createSelfAdvert(_prefs.node_name, sensors.node_lat, sensors.node_lon);
