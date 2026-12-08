@@ -4529,14 +4529,23 @@ void CompanionUi::renderService() {
 void CompanionUi::renderAbout() {
   lv_obj_t* panel = lv_obj_create(content_);
   lv_obj_remove_style_all(panel);
-  lv_obj_set_pos(panel, 1, 2);
-  lv_obj_set_size(panel, 308, 100);
+  lv_obj_set_pos(panel, 1, 1);
+  lv_obj_set_size(panel, 308, 104);
   stylePanel(panel, kRow);
   const std::string product = tr("about.product");
+  const AppReleaseInfo release = appReleaseInfo(app_version_);
+  const std::string companion = uiFormat(language_, "about.companion_version",
+      {{"version", release.companion_version}});
+  const std::string cardputer = uiFormat(language_, "about.cardputer_release",
+      {{"release", release.cardputer_release}});
+  const std::string gui = uiFormat(language_, "about.gui_version",
+      {{"version", appGuiVersion()}});
   const std::string license = tr("about.core_license");
-  label(panel, product.c_str(), 9, 6, 286, 22, &lv_font_montserrat_16, kText);
-  label(panel, app_version_.c_str(), 9, 37, 286, 22, &lv_font_montserrat_16, kAccent);
-  label(panel, license.c_str(), 9, 68, 286, 22, &lv_font_montserrat_16, kText);
+  label(panel, product.c_str(), 9, 2, 286, 20, &lv_font_montserrat_16, kText);
+  label(panel, companion.c_str(), 9, 22, 286, 20, &lv_font_montserrat_16, kAccent);
+  label(panel, cardputer.c_str(), 9, 42, 286, 20, &lv_font_montserrat_16, kText);
+  label(panel, gui.c_str(), 9, 62, 286, 20, &lv_font_montserrat_16, kText);
+  label(panel, license.c_str(), 9, 82, 286, 20, &lv_font_montserrat_16, kText);
 }
 
 void CompanionUi::renderKeyboardSettings() {

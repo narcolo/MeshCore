@@ -6,6 +6,9 @@
 #ifndef MESHCORE_APP_VERSION
 #define MESHCORE_APP_VERSION "development"
 #endif
+#ifndef MESHCORE_GUI_VERSION
+#define MESHCORE_GUI_VERSION "0.1.0"
+#endif
 
 namespace meshcore_linux {
 namespace {
@@ -13,6 +16,20 @@ constexpr std::string_view kReleasePrefix = "Release: ";
 }
 
 std::string appBuildVersion() { return MESHCORE_APP_VERSION; }
+std::string appGuiVersion() { return MESHCORE_GUI_VERSION; }
+
+AppReleaseInfo appReleaseInfo(std::string_view release_version) {
+  constexpr std::string_view prefix = "v";
+  constexpr std::string_view suffix = "-cardputer-zero.";
+  const size_t marker = release_version.find(suffix);
+  if (release_version.size() > prefix.size() && release_version.front() == 'v' &&
+      marker != std::string_view::npos && marker > prefix.size() &&
+      marker + suffix.size() < release_version.size()) {
+    return {std::string(release_version.substr(prefix.size(), marker - prefix.size())),
+            "." + std::string(release_version.substr(marker + suffix.size()))};
+  }
+  return {std::string(release_version), "unknown"};
+}
 
 std::string appVersionFromReleaseManifest(const std::string& path) {
   std::ifstream input(path);

@@ -4631,5 +4631,34 @@ int main(int argc, char** argv) {
     }
   }
 
+  // About reports the upstream Companion base, the Cardputer Zero release
+  // suffix, and the independently versioned GUI in both dictionaries.
+  {
+    const auto release = appReleaseInfo("v1.19.0-cardputer-zero.7");
+    assert(release.companion_version == "1.19.0");
+    assert(release.cardputer_release == ".7");
+    assert(appGuiVersion() == "0.1.0");
+    assert(uiDictionariesHaveSameKeys());
+    auto render_about = [&](UiLanguage language, const std::string& suffix) {
+      const std::string state = out + "/about-version-" + suffix;
+      std::filesystem::remove_all(state);
+      std::filesystem::create_directories(state);
+      std::string error;
+      assert(LanguageStore(state + "/language").save(language, error));
+      FakeTransport io;
+      CompanionTools tools(io);
+      CompanionUi ui(tools, {{0, "Public"}}, state, identity_a);
+      ui.setAppVersionForTest("v1.19.0-cardputer-zero.7");
+      ui.setStatusHeaderForTest({"12:34", 77, false, true});
+      ui.key(UiKey::Right); ui.key(UiKey::Right); ui.key(UiKey::Right); // Setup
+      for (int i = 0; i < 7; ++i) ui.key(UiKey::Down); // About
+      ui.key(UiKey::Enter);
+      assert(ui.screen() == UiScreen::About);
+      return saveSimulatorScreenshot(out + "/about-" + suffix + "-320x170.ppm");
+    };
+    assert(render_about(kEnglishLanguage, "en"));
+    assert(render_about(kPolishLanguage, "pl"));
+  }
+
   return 0;
 }

@@ -37,6 +37,13 @@ if(NOT MESHCORE_DEFAULT_APP_VERSION)
 endif()
 set(MESHCORE_APP_VERSION "${MESHCORE_DEFAULT_APP_VERSION}" CACHE STRING
   "Version embedded in the LVGL GUI; defaults to the package release version.")
+file(STRINGS "${CMAKE_SOURCE_DIR}/platform/linux/app/gui-version"
+  MESHCORE_DEFAULT_GUI_VERSION LIMIT_COUNT 1)
+if(NOT MESHCORE_DEFAULT_GUI_VERSION)
+  set(MESHCORE_DEFAULT_GUI_VERSION "0.1.0")
+endif()
+set(MESHCORE_GUI_VERSION "${MESHCORE_DEFAULT_GUI_VERSION}" CACHE STRING
+  "Independent version of the Cardputer Zero LVGL GUI.")
 
 option(MESHCORE_LINUX_SIM_RADIO_FD_BRIDGE
   "Enable opt-in pipe bridging between separate SimRadio processes for local TCP integration tests." OFF)
@@ -350,7 +357,8 @@ if(MESHCORE_LINUX_LVGL)
     ${MC}/platform/linux/thirdparty/crypto)
   target_link_libraries(meshcore-linux-lvgl-app PRIVATE meshcore_lvgl)
   target_compile_definitions(meshcore-linux-lvgl-app PRIVATE
-    MESHCORE_APP_VERSION=\"${MESHCORE_APP_VERSION}\")
+    MESHCORE_APP_VERSION=\"${MESHCORE_APP_VERSION}\"
+    MESHCORE_GUI_VERSION=\"${MESHCORE_GUI_VERSION}\")
   install(TARGETS meshcore-linux-lvgl-app RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
   install(FILES ${MC}/platform/linux/app/meshcore.desktop
     DESTINATION ${MESHCORE_APP_LAUNCH_ROOT}/applications)
@@ -487,7 +495,8 @@ if(MESHCORE_LINUX_TCP_TESTS)
       ${MC}/platform/linux/thirdparty/crypto/SHA256.cpp
       ${MC}/platform/linux/app/CompanionUi.cpp)
     target_compile_definitions(linux-lvgl-ui-test PRIVATE
-      MESHCORE_APP_VERSION=\"${MESHCORE_APP_VERSION}\")
+      MESHCORE_APP_VERSION=\"${MESHCORE_APP_VERSION}\"
+      MESHCORE_GUI_VERSION=\"${MESHCORE_GUI_VERSION}\")
     target_include_directories(linux-lvgl-ui-test PRIVATE
       ${MC}/platform/linux/app
       ${MC}/third_party/lvgl

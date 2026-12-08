@@ -4,6 +4,7 @@ set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 RELEASE_TAG="${MESHCORE_RELEASE_TAG:-$(cat "$ROOT/packaging/cardputer-zero-deb/release-version")}"
 RELEASE_VERSION="${RELEASE_TAG#v}"
+GUI_VERSION="$(cat "$ROOT/platform/linux/app/gui-version")"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/meshcore-release-profile-test.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 grep -Fq 'tcp_interface.begin(tcp_bind ? tcp_bind : "127.0.0.1"' \
@@ -13,7 +14,8 @@ grep -Fq 'begin(const char* bind_address = "127.0.0.1", uint16_t port = 5000)' \
 BIN_COMPANION="$TMP/companion-fixture"
 BIN_GUI="$TMP/gui-fixture"
 printf '#!/bin/sh\nexit 0\n' > "$BIN_COMPANION"
-printf '#!/bin/sh\n# embedded release version: %s\nexit 0\n' "$RELEASE_TAG" > "$BIN_GUI"
+printf '#!/bin/sh\n# embedded release version: %s\n# embedded GUI version: %s\nexit 0\n' \
+  "$RELEASE_TAG" "$GUI_VERSION" > "$BIN_GUI"
 chmod 0755 "$BIN_COMPANION" "$BIN_GUI"
 
 MESHCORE_SKIP_ARCH_CHECK=1 "$ROOT/packaging/cardputer-zero/package-release.sh" \
@@ -26,6 +28,7 @@ tar -xzf "$TMP/assets/meshcore-${RELEASE_TAG}-companion-only-linux-aarch64.tar.g
 tar -xzf "$TMP/assets/meshcore-${RELEASE_TAG}-full-linux-aarch64.tar.gz" -C "$FULL"
 [[ ! -e "$COMPANION_ONLY/bin/meshcore-linux-lvgl-app" ]]
 [[ -x "$FULL/bin/meshcore-linux-lvgl-app" ]]
+[[ "$(sed -n 's/^GUI version: //p' "$FULL/RELEASE-MANIFEST.txt")" == "$GUI_VERSION" ]]
 companion_only_sha="$(sha256sum "$COMPANION_ONLY/bin/companion" | cut -d' ' -f1)"
 full_sha="$(sha256sum "$FULL/bin/companion" | cut -d' ' -f1)"
 [[ "$companion_only_sha" == "$full_sha" ]]

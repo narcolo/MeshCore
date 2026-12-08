@@ -9,6 +9,7 @@ usage() {
 VERSION="$1"
 ROOT="$(cd -- "$(dirname -- "$0")/../.." && pwd)"
 PINNED_VERSION="$(cat "$ROOT/packaging/cardputer-zero-deb/release-version")"
+GUI_VERSION="$(cat "$ROOT/platform/linux/app/gui-version")"
 COMPANION="$(realpath "$2")"
 GUI="$(realpath "$3")"
 OUTPUT="$(realpath -m "$4")"
@@ -26,6 +27,10 @@ if [[ "${MESHCORE_SKIP_ARCH_CHECK:-0}" != 1 ]]; then
 fi
 if ! grep -aFq -- "$VERSION" "$GUI"; then
   echo "GUI does not embed release version $VERSION; rebuild with -DMESHCORE_APP_VERSION=$VERSION" >&2
+  exit 1
+fi
+if ! grep -aFq -- "$GUI_VERSION" "$GUI"; then
+  echo "GUI does not embed independent GUI version $GUI_VERSION; rebuild with -DMESHCORE_GUI_VERSION=$GUI_VERSION" >&2
   exit 1
 fi
 
@@ -84,7 +89,8 @@ make_asset() {
        "$stage_dir/platform/linux/app/"
   fi
   {
-    printf 'Release: %s\nApp version: %s\nProfile: %s\nArchitecture: aarch64\n' "$VERSION" "$VERSION" "$profile"
+    printf 'Release: %s\nApp version: %s\nGUI version: %s\nProfile: %s\nArchitecture: aarch64\n' \
+      "$VERSION" "$VERSION" "$GUI_VERSION" "$profile"
     printf 'Source commit: %s\nSource state: %s\n' "$SOURCE_COMMIT" "$SOURCE_STATE"
     printf 'Companion SHA-256: %s\n' "$companion_sha"
     printf 'Service unit SHA-256: %s\n' "$service_sha"

@@ -28,6 +28,12 @@ APP_VERSION="$(sed -n 's/^App version: //p' < <(tar -xOzf "$ARCHIVE" ./RELEASE-M
   echo "GUI version $APP_VERSION differs from package release $RELEASE_VERSION" >&2
   exit 1
 }
+GUI_VERSION="$(cat "$ROOT_DIR/platform/linux/app/gui-version")"
+MANIFEST_GUI_VERSION="$(sed -n 's/^GUI version: //p' < <(tar -xOzf "$ARCHIVE" ./RELEASE-MANIFEST.txt))"
+[[ "$MANIFEST_GUI_VERSION" == "$GUI_VERSION" ]] || {
+  echo "GUI version $MANIFEST_GUI_VERSION differs from tracked GUI version $GUI_VERSION" >&2
+  exit 1
+}
 PACKAGE_VERSION="${RELEASE_VERSION#v}"
 PACKAGE_VERSION="${PACKAGE_VERSION//-/.}"
 
@@ -42,6 +48,7 @@ GUI="$SRC/bin/meshcore-linux-lvgl-app"
 readelf -h "$COMPANION" | grep -Eq 'Machine:[[:space:]]+AArch64' || { echo "Companion is not AArch64" >&2; exit 1; }
 readelf -h "$GUI" | grep -Eq 'Machine:[[:space:]]+AArch64' || { echo "GUI is not AArch64" >&2; exit 1; }
 grep -aFq -- "$RELEASE_VERSION" "$GUI" || { echo "GUI About screen version is missing from binary" >&2; exit 1; }
+grep -aFq -- "$GUI_VERSION" "$GUI" || { echo "GUI version is missing from binary" >&2; exit 1; }
 
 PKG="$WORK/pkg"
 mkdir -p "$PKG/DEBIAN" "$PKG/usr/lib/meshcore-companion/packaging/cardputer-zero" \
