@@ -45,15 +45,50 @@ preserve_first_install_state() {
 }
 
 install_release() {
-  local binary="$1" version="$2" dest
+  local binary="$1" version="$2" checksum dest staging existing_checksum
   [[ -f "$binary" && -x "$binary" ]] || die "binary must exist and be executable: $binary"
   valid_version "$version" || die "invalid release version: $version"
-  dest="$RELEASES/$version"
-  [[ ! -e "$dest" ]] || die "release already exists: $dest"
-  install -d -m 0755 "$dest"
-  install -m 0755 "$binary" "$dest/companion"
-  sha256sum "$dest/companion" > "$dest/companion.sha256"
-  sha256sum -c "$dest/companion.sha256" >/dev/null || die "installed executable checksum failed"
+  checksum="$(sha256sum "$binary" | awk '{print $1}')"
+  dest="$RELEASES/${version}-${checksum}"
+
+  # Keep each binary immutable and address it by its content. A retry or a
+  # same-version rebuild reuses only a directory whose executable verifies.
+  install -d -m 0755 "$RELEASES"
+  if [[ -e "$dest" ]]; then
+    [[ -x "$dest/companion" ]] || die "stored release is incomplete: $dest"
+    existing_checksum="$(sha256sum "$dest/companion" | awk '{print $1}')"
+    [[ "$existing_checksum" == "$checksum" ]] || die "stored release checksum mismatch: $dest"
+    if [[ -f "$dest/companion.sha256" ]]; then
+      (cd "$dest" && sha256sum -c companion.sha256 >/dev/null) ||
+        die "stored release checksum file is invalid: $dest"
+    else
+      printf '%s  companion\n' "$checksum" > "$dest/companion.sha256"
+      chmod 0644 "$dest/companion.sha256"
+    fi
+  else
+    staging="$(mktemp -d "$RELEASES/.staging-${version}-${checksum}.XXXXXX")"
+    if ! install -m 0755 "$binary" "$staging/companion"; then
+      rm -rf "$staging"
+      die "could not stage Companion binary"
+    fi
+    printf '%s  companion\n' "$checksum" > "$staging/companion.sha256"
+    chmod 0644 "$staging/companion.sha256"
+    (cd "$staging" && sha256sum -c companion.sha256 >/dev/null) || {
+      rm -rf "$staging"
+      die "staged executable checksum failed"
+    }
+    if ! mv -T "$staging" "$dest"; then
+      rm -rf "$staging"
+      [[ -x "$dest/companion" ]] || die "could not store verified release: $dest"
+      existing_checksum="$(sha256sum "$dest/companion" | awk '{print $1}')"
+      [[ "$existing_checksum" == "$checksum" ]] || die "stored release checksum mismatch: $dest"
+      (cd "$dest" && sha256sum -c companion.sha256 >/dev/null) ||
+        die "stored release checksum file is invalid: $dest"
+    fi
+  fi
+
+  # The active link changes only after the new executable is stored and
+  # verified. postinst owns service activation and its rollback transaction.
   ln -sfn "$dest" "$RELEASES/current.new"
   mv -Tf "$RELEASES/current.new" "$RELEASES/current"
 }
@@ -101,7 +136,20 @@ case "${1:-}" in
     [[ $# == 2 ]] || die "usage: $0 rollback VERSION"
     valid_version "$2" || die "invalid release version: $2"
     target="$RELEASES/$2"
-    [[ -x "$target/companion" ]] || die "release does not exist: $target"
+    if [[ ! -x "$target/companion" ]]; then
+      matches=("$RELEASES/$2"-*)
+      valid_matches=()
+      for candidate in "${matches[@]}"; do
+        [[ -x "$candidate/companion" ]] && valid_matches+=("$candidate")
+      done
+      if (( ${#valid_matches[@]} == 1 )); then
+        target="${valid_matches[0]}"
+      elif (( ${#valid_matches[@]} > 1 )); then
+        die "multiple builds exist for $2; specify a version-build identifier"
+      else
+        die "release does not exist: $target"
+      fi
+    fi
     prior_active=0
     [[ "$(active_state)" == active ]] && prior_active=1
     ln -sfn "$target" "$RELEASES/current.new"
@@ -114,5 +162,5 @@ case "${1:-}" in
       printf 'Rolled back executable to %s; service remains stopped.\n' "$2"
     fi
     ;;
-  *) die "usage: $0 {install ARM64_BINARY VERSION|upgrade ARM64_BINARY VERSION|rollback VERSION}" ;;
+  *) die "usage: $0 {install ARM64_BINARY VERSION|upgrade ARM64_BINARY VERSION|rollback VERSION[-BUILD-SHA256]}" ;;
 esac

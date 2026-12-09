@@ -46,12 +46,8 @@ USER_UNIT="$USER_HOME/.config/systemd/user/meshcore-companion.service"
 USER_RUNTIME="/run/user/$USER_UID"
 SYSTEM_UNIT="meshcore-companion@${USER_NAME}.service"
 PREVIOUS_RELEASE=""
-if [[ -L "$RELEASES/current" ]]; then PREVIOUS_RELEASE="$(readlink -f "$RELEASES/current")"; fi
-LEGACY_UNIT_BACKUP=""
-if [[ -f "$USER_UNIT" ]]; then
-  LEGACY_UNIT_BACKUP="$(mktemp "${TMPDIR:-/tmp}/meshcore-user-unit.XXXXXX")"
-  cp -p "$USER_UNIT" "$LEGACY_UNIT_BACKUP"
-fi
+TRANSACTION_FILE="$STATE_ROOT/activation-transaction"
+USER_UNIT_BACKUP="$STATE_ROOT/activation-user-unit"
 
 run_user() {
   local user_env=(env HOME="$USER_HOME" USER="$USER_NAME" LOGNAME="$USER_NAME"
@@ -63,59 +59,161 @@ run_user() {
   fi
 }
 
+read_transaction() {
+  local key value
+  while IFS='=' read -r key value; do
+    case "$key" in
+      previous_release) PREVIOUS_RELEASE="$value" ;;
+      was_user_active) was_user_active="$value" ;;
+      was_user_enabled) was_user_enabled="$value" ;;
+      was_system_active) was_system_active="$value" ;;
+      was_system_enabled) was_system_enabled="$value" ;;
+      installed_previously) installed_previously="$value" ;;
+      fresh_radio_setup) fresh_radio_setup="$value" ;;
+      had_user_unit) had_user_unit="$value" ;;
+    esac
+  done < "$TRANSACTION_FILE"
+  for value in "$was_user_active" "$was_user_enabled" "$was_system_active" \
+      "$was_system_enabled" "$installed_previously" "$fresh_radio_setup" "$had_user_unit"; do
+    [[ "$value" == 0 || "$value" == 1 ]] || die "activation recovery record is invalid"
+  done
+}
+
+write_transaction() {
+  local temporary
+  [[ -L "$RELEASES/current" ]] && PREVIOUS_RELEASE="$(readlink -f "$RELEASES/current" || true)"
+  if [[ -f "$USER_UNIT" ]]; then
+    had_user_unit=1
+    cp -p "$USER_UNIT" "$USER_UNIT_BACKUP.tmp"
+    chmod 0600 "$USER_UNIT_BACKUP.tmp"
+    mv -f "$USER_UNIT_BACKUP.tmp" "$USER_UNIT_BACKUP"
+  else
+    had_user_unit=0
+    rm -f "$USER_UNIT_BACKUP" "$USER_UNIT_BACKUP.tmp"
+  fi
+  temporary="$(mktemp "$STATE_ROOT/.activation-transaction.XXXXXX")"
+  {
+    printf 'previous_release=%s\n' "$PREVIOUS_RELEASE"
+    printf 'was_user_active=%s\nwas_user_enabled=%s\n' "$was_user_active" "$was_user_enabled"
+    printf 'was_system_active=%s\nwas_system_enabled=%s\n' "$was_system_active" "$was_system_enabled"
+    printf 'installed_previously=%s\nfresh_radio_setup=%s\nhad_user_unit=%s\n' \
+      "$installed_previously" "$fresh_radio_setup" "$had_user_unit"
+  } > "$temporary"
+  chmod 0600 "$temporary"
+  mv -f "$temporary" "$TRANSACTION_FILE"
+}
+
+install -d -m 0755 "$STATE_ROOT"
 installed_previously=0
 [[ -s "$STATE_ROOT/installed-user" ]] && installed_previously=1
-# A first package install with no existing Companion identity is the only
-# case that receives the one-time GUI radio-setup prompt. Capture this before
-# the service starts and creates sim_data/identity/_main.id.
+# Capture first-install state before Companion can initialize identity data.
 fresh_radio_setup=0
 if (( ! installed_previously )) && [[ ! -s "$RUNTIME/sim_data/identity/_main.id" ]]; then
   fresh_radio_setup=1
 fi
 was_user_active=0
 was_user_enabled=0
-[[ -f "$USER_UNIT" ]] && run_user "$SYSTEMCTL" --user is-active --quiet meshcore-companion.service && was_user_active=1
-[[ -f "$USER_UNIT" ]] && run_user "$SYSTEMCTL" --user is-enabled --quiet meshcore-companion.service && was_user_enabled=1
-if (( was_user_active )); then run_user "$SYSTEMCTL" --user stop meshcore-companion.service; fi
 was_system_active=0
 was_system_enabled=0
-"$SYSTEMCTL" is-active --quiet "$SYSTEM_UNIT" && was_system_active=1
-"$SYSTEMCTL" is-enabled --quiet "$SYSTEM_UNIT" && was_system_enabled=1
-if (( was_system_active )); then "$SYSTEMCTL" stop "$SYSTEM_UNIT"; fi
+had_user_unit=0
+
+if [[ -f "$TRANSACTION_FILE" ]]; then
+  # A previous dpkg configure was interrupted. Retain the original rollback
+  # target and service states instead of mistaking the staged build for the
+  # version that was active before the transaction began.
+  read_transaction
+else
+  [[ -f "$USER_UNIT" ]] && run_user "$SYSTEMCTL" --user is-active --quiet meshcore-companion.service && was_user_active=1
+  [[ -f "$USER_UNIT" ]] && run_user "$SYSTEMCTL" --user is-enabled --quiet meshcore-companion.service && was_user_enabled=1
+  "$SYSTEMCTL" is-active --quiet "$SYSTEM_UNIT" && was_system_active=1
+  "$SYSTEMCTL" is-enabled --quiet "$SYSTEM_UNIT" && was_system_enabled=1
+  write_transaction
+fi
 
 restore_old_service_on_error() {
   result=$?
-  # Never leave the newly staged service running alongside its predecessor.
+  trap - EXIT
+  # Never leave the candidate running alongside the service we are restoring.
   "$SYSTEMCTL" stop "$SYSTEM_UNIT" >/dev/null 2>&1 || true
+  if (( had_user_unit )) && run_user "$SYSTEMCTL" --user is-active --quiet meshcore-companion.service; then
+    run_user "$SYSTEMCTL" --user stop meshcore-companion.service >/dev/null 2>&1 || true
+  fi
   if [[ -n "$PREVIOUS_RELEASE" && -x "$PREVIOUS_RELEASE/companion" ]]; then
     ln -sfn "$PREVIOUS_RELEASE" "$RELEASES/current.rollback"
     mv -Tf "$RELEASES/current.rollback" "$RELEASES/current"
   elif [[ -L "$RELEASES/current" ]]; then
     rm -f "$RELEASES/current"
   fi
-  if [[ -n "$LEGACY_UNIT_BACKUP" && ! -e "$USER_UNIT" ]]; then
+  if (( had_user_unit )) && [[ -f "$USER_UNIT_BACKUP" ]]; then
     install -d -o "$USER_NAME" -g "$(id -gn "$USER_NAME")" -m 0755 "$(dirname "$USER_UNIT")"
-    install -o "$USER_NAME" -g "$(id -gn "$USER_NAME")" -m 0644 "$LEGACY_UNIT_BACKUP" "$USER_UNIT"
+    install -o "$USER_NAME" -g "$(id -gn "$USER_NAME")" -m 0644 "$USER_UNIT_BACKUP" "$USER_UNIT"
+  elif (( ! had_user_unit )); then
+    rm -f "$USER_UNIT"
   fi
   if (( was_system_enabled )); then "$SYSTEMCTL" enable "$SYSTEM_UNIT" || true
   else "$SYSTEMCTL" disable "$SYSTEM_UNIT" >/dev/null 2>&1 || true; fi
   "$SYSTEMCTL" daemon-reload || true
-  if (( was_user_enabled )); then
-    run_user "$SYSTEMCTL" --user enable meshcore-companion.service || true
-  else
-    run_user "$SYSTEMCTL" --user disable meshcore-companion.service >/dev/null 2>&1 || true
-  fi
-  run_user "$SYSTEMCTL" --user daemon-reload || true
-  if (( was_user_active )); then
-    run_user "$SYSTEMCTL" --user start meshcore-companion.service || true
+  if (( had_user_unit )); then
+    if (( was_user_enabled )); then
+      run_user "$SYSTEMCTL" --user enable meshcore-companion.service || true
+    else
+      run_user "$SYSTEMCTL" --user disable meshcore-companion.service >/dev/null 2>&1 || true
+    fi
+    run_user "$SYSTEMCTL" --user daemon-reload || true
+    if (( was_user_active )); then
+      run_user "$SYSTEMCTL" --user start meshcore-companion.service || true
+    fi
   fi
   if (( was_system_active )); then
     "$SYSTEMCTL" start "$SYSTEM_UNIT" || true
   fi
-  [[ -z "$LEGACY_UNIT_BACKUP" ]] || rm -f "$LEGACY_UNIT_BACKUP"
+  # Keep the transaction record if restoration did not actually recover the
+  # previous executable link. A later dpkg configure can then retry safely.
+  restored=1
+  if [[ -n "$PREVIOUS_RELEASE" ]]; then
+    [[ "$(readlink -f "$RELEASES/current" 2>/dev/null || true)" == "$PREVIOUS_RELEASE" ]] || restored=0
+  elif [[ -L "$RELEASES/current" ]]; then
+    restored=0
+  fi
+  if (( was_system_active )); then
+    "$SYSTEMCTL" is-active --quiet "$SYSTEM_UNIT" || restored=0
+  elif "$SYSTEMCTL" is-active --quiet "$SYSTEM_UNIT"; then
+    restored=0
+  fi
+  if (( was_system_enabled )); then
+    "$SYSTEMCTL" is-enabled --quiet "$SYSTEM_UNIT" || restored=0
+  elif "$SYSTEMCTL" is-enabled --quiet "$SYSTEM_UNIT"; then
+    restored=0
+  fi
+  if (( had_user_unit )); then
+    [[ -f "$USER_UNIT" ]] || restored=0
+    if (( was_user_active )); then
+      run_user "$SYSTEMCTL" --user is-active --quiet meshcore-companion.service || restored=0
+    elif run_user "$SYSTEMCTL" --user is-active --quiet meshcore-companion.service; then
+      restored=0
+    fi
+    if (( was_user_enabled )); then
+      run_user "$SYSTEMCTL" --user is-enabled --quiet meshcore-companion.service || restored=0
+    elif run_user "$SYSTEMCTL" --user is-enabled --quiet meshcore-companion.service; then
+      restored=0
+    fi
+  else
+    [[ ! -e "$USER_UNIT" ]] || restored=0
+  fi
+  if (( restored )); then
+    rm -f "$TRANSACTION_FILE" "$USER_UNIT_BACKUP" "$USER_UNIT_BACKUP.tmp"
+  fi
   exit "$result"
 }
 trap restore_old_service_on_error EXIT
+
+# Stop any instance participating in an interrupted activation, regardless of
+# whether the original transaction state was running. The saved values decide
+# what to restore on failure and what state to keep after success.
+if [[ -f "$USER_UNIT" ]] && run_user "$SYSTEMCTL" --user is-active --quiet meshcore-companion.service; then
+  run_user "$SYSTEMCTL" --user stop meshcore-companion.service
+fi
+if "$SYSTEMCTL" is-active --quiet "$SYSTEM_UNIT"; then "$SYSTEMCTL" stop "$SYSTEM_UNIT"; fi
 
 # Never silently create a second radio owner: after stopping the former unit,
 # any surviving companion must be investigated before this install continues.
@@ -179,10 +277,24 @@ else
   if (( was_system_enabled || was_user_enabled )); then
     "$SYSTEMCTL" enable "$SYSTEM_UNIT"
   else
-    "$SYSTEMCTL" disable "$SYSTEM_UNIT" || true
+    "$SYSTEMCTL" disable "$SYSTEM_UNIT"
   fi
   if (( was_system_active || was_user_active )); then
     "$SYSTEMCTL" start "$SYSTEM_UNIT"
+  fi
+fi
+if (( was_system_active || was_user_active || ! installed_previously )); then
+  "$SYSTEMCTL" is-active --quiet "$SYSTEM_UNIT" || die "Companion service did not become active"
+else
+  if "$SYSTEMCTL" is-active --quiet "$SYSTEM_UNIT"; then
+    die "Companion service is active but was stopped before the upgrade"
+  fi
+fi
+if (( was_system_enabled || was_user_enabled || ! installed_previously )); then
+  "$SYSTEMCTL" is-enabled --quiet "$SYSTEM_UNIT" || die "Companion service is not enabled as expected"
+else
+  if "$SYSTEMCTL" is-enabled --quiet "$SYSTEM_UNIT"; then
+    die "Companion service is enabled but autostart was disabled before the upgrade"
   fi
 fi
 if (( was_system_active || was_user_active || ! installed_previously )); then
@@ -211,7 +323,7 @@ if [[ -f "$legacy_desktop" ]] && grep -qx 'Name=MeshCore' "$legacy_desktop" && \
   rm -f "$legacy_desktop"
 fi
 trap - EXIT
-[[ -z "$LEGACY_UNIT_BACKUP" ]] || rm -f "$LEGACY_UNIT_BACKUP"
+rm -f "$TRANSACTION_FILE" "$USER_UNIT_BACKUP" "$USER_UNIT_BACKUP.tmp"
 if "$SYSTEMCTL" is-active --quiet "$SYSTEM_UNIT"; then service_state=running; else service_state=stopped; fi
 if "$SYSTEMCTL" is-enabled --quiet "$SYSTEM_UNIT"; then boot_state=enabled; else boot_state=disabled; fi
 echo "MeshCore Companion system service installed for $USER_NAME; service $service_state, start on boot $boot_state. AppLaunch entry and icon are installed."

@@ -69,7 +69,13 @@ case "$action" in
   is-active) [[ "$active" == active ]] ;;
   is-enabled) [[ "$enabled" == enabled ]] ;;
   stop) active=inactive ;;
-  start|restart) active=active ;;
+  start|restart)
+    if [[ "$action" == start && "$args" == *' meshcore-companion@'* &&
+          -n "${MESHCORE_TEST_FAIL_START_ONCE:-}" && -e "$MESHCORE_TEST_FAIL_START_ONCE" ]]; then
+      rm -f "$MESHCORE_TEST_FAIL_START_ONCE"
+      exit 1
+    fi
+    active=active ;;
   enable) enabled=enabled ;;
   disable) enabled=disabled ;;
   daemon-reload|status) ;;
@@ -118,7 +124,7 @@ printf '[Desktop Entry]\nName=MeshCore\nExec=/old/meshcore-linux-lvgl-app\n' > "
 install -d "$HOME_TEST/.local/backups/meshcore-companion"
 "$STAGE/DEBIAN/postinst" configure
 [[ "$(readlink -f "$HOME_TEST/.local/lib/meshcore-companion/releases/current")" == \
-   "$HOME_TEST/.local/lib/meshcore-companion/releases/$RELEASE_VERSION" ]]
+   "$HOME_TEST/.local/lib/meshcore-companion/releases/$RELEASE_VERSION-$(sha256sum "$STAGE/usr/lib/meshcore-companion/companion" | cut -d' ' -f1)" ]]
 [[ "$(cat "$MESHCORE_TEST_SYSTEMD_STATE")" == 'active enabled' ]]
 [[ "$(cat "$STAGE/var/lib/meshcore-companion/installed-user")" == "$(id -un)" ]]
 [[ ! -e "$HOME_TEST/.local/state/meshcore-cardputer/radio-setup-pending" ]]
@@ -141,7 +147,72 @@ ln -sfn "$HOME_TEST/.local/lib/meshcore-companion/releases/1.19.0.cardputer.zero
   "$HOME_TEST/.local/lib/meshcore-companion/releases/current"
 "$STAGE/DEBIAN/postinst" configure
 [[ "$(readlink -f "$HOME_TEST/.local/lib/meshcore-companion/releases/current")" == \
-   "$HOME_TEST/.local/lib/meshcore-companion/releases/$RELEASE_VERSION" ]]
+   "$HOME_TEST/.local/lib/meshcore-companion/releases/$RELEASE_VERSION-$(sha256sum "$STAGE/usr/lib/meshcore-companion/companion" | cut -d' ' -f1)" ]]
 [[ "$(cat "$MESHCORE_TEST_SYSTEMD_STATE")" == 'inactive disabled' ]]
 
-echo "Full .deb metadata, system-unit install/upgrade, active and stopped/autostart preservation, backups, AppLaunch cleanup, and identity/history fixtures passed."
+RELEASES_TEST="$HOME_TEST/.local/lib/meshcore-companion/releases"
+NEW_BUILD="$RELEASE_VERSION-$(sha256sum "$STAGE/usr/lib/meshcore-companion/companion" | cut -d' ' -f1)"
+OLD_BUILD="$RELEASE_VERSION-development-build"
+install -d "$RELEASES_TEST/$OLD_BUILD"
+printf 'previous same-version development binary\n' > "$RELEASES_TEST/$OLD_BUILD/companion"
+chmod +x "$RELEASES_TEST/$OLD_BUILD/companion"
+ln -sfn "$RELEASES_TEST/$OLD_BUILD" "$RELEASES_TEST/current"
+printf 'active enabled\n' > "$MESHCORE_TEST_SYSTEMD_STATE"
+
+# Same-version replacement must keep the previous binary and activate the
+# package's different, checksum-addressed build without touching user data.
+"$STAGE/DEBIAN/postinst" configure
+[[ "$(readlink -f "$RELEASES_TEST/current")" == "$RELEASES_TEST/$NEW_BUILD" ]]
+[[ -x "$RELEASES_TEST/$OLD_BUILD/companion" ]]
+[[ "$(cat "$MESHCORE_TEST_SYSTEMD_STATE")" == 'active enabled' ]]
+[[ "$identity_before" == "$(find "$HOME_TEST/meshcore-native-linux-test/real-radio-ble-rxdiag/sim_data" -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)" ]]
+[[ "$history_before" == "$(find "$HOME_TEST/.local/state/meshcore-cardputer" -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)" ]]
+
+# Reinstalling the exact same artifact reuses its verified release directory.
+release_dir_count_before="$(find "$RELEASES_TEST" -mindepth 1 -maxdepth 1 -type d ! -name '.staging-*' | wc -l)"
+"$STAGE/DEBIAN/postinst" configure
+[[ "$(readlink -f "$RELEASES_TEST/current")" == "$RELEASES_TEST/$NEW_BUILD" ]]
+release_dir_count_after="$(find "$RELEASES_TEST" -mindepth 1 -maxdepth 1 -type d ! -name '.staging-*' | wc -l)"
+[[ "$release_dir_count_before" == "$release_dir_count_after" ]]
+
+# Model a dpkg interruption after current was switched but before service
+# activation. The durable transaction must preserve the original rollback
+# path and service states across a later configure invocation.
+cat > "$STAGE/var/lib/meshcore-companion/activation-transaction" <<EOF
+previous_release=$RELEASES_TEST/$OLD_BUILD
+was_user_active=0
+was_user_enabled=0
+was_system_active=1
+was_system_enabled=1
+installed_previously=1
+fresh_radio_setup=0
+had_user_unit=0
+EOF
+ln -sfn "$RELEASES_TEST/$NEW_BUILD" "$RELEASES_TEST/current"
+printf 'inactive disabled\n' > "$MESHCORE_TEST_SYSTEMD_STATE"
+"$STAGE/DEBIAN/postinst" configure
+[[ "$(readlink -f "$RELEASES_TEST/current")" == "$RELEASES_TEST/$NEW_BUILD" ]]
+[[ "$(cat "$MESHCORE_TEST_SYSTEMD_STATE")" == 'active enabled' ]]
+[[ ! -e "$STAGE/var/lib/meshcore-companion/activation-transaction" ]]
+
+# A candidate start failure rolls the executable link back and restores the
+# pre-install run/autostart choices. A subsequent dpkg configure then succeeds.
+ln -sfn "$RELEASES_TEST/$OLD_BUILD" "$RELEASES_TEST/current"
+printf 'active enabled\n' > "$MESHCORE_TEST_SYSTEMD_STATE"
+touch "$TMP/fail-start-once"
+export MESHCORE_TEST_FAIL_START_ONCE="$TMP/fail-start-once"
+if "$STAGE/DEBIAN/postinst" configure >/dev/null 2>&1; then
+  echo 'expected injected Companion activation failure' >&2
+  exit 1
+fi
+unset MESHCORE_TEST_FAIL_START_ONCE
+[[ "$(readlink -f "$RELEASES_TEST/current")" == "$RELEASES_TEST/$OLD_BUILD" ]]
+[[ "$(cat "$MESHCORE_TEST_SYSTEMD_STATE")" == 'active enabled' ]]
+[[ ! -e "$STAGE/var/lib/meshcore-companion/activation-transaction" ]]
+"$STAGE/DEBIAN/postinst" configure
+[[ "$(readlink -f "$RELEASES_TEST/current")" == "$RELEASES_TEST/$NEW_BUILD" ]]
+[[ "$(cat "$MESHCORE_TEST_SYSTEMD_STATE")" == 'active enabled' ]]
+[[ "$identity_before" == "$(find "$HOME_TEST/meshcore-native-linux-test/real-radio-ble-rxdiag/sim_data" -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)" ]]
+[[ "$history_before" == "$(find "$HOME_TEST/.local/state/meshcore-cardputer" -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)" ]]
+
+echo "Full .deb metadata, .6-to-.7 upgrade, .7-to-.7 replacement, interrupted-configure retry, same-artifact reinstall, activation rollback, active/stopped service preservation, backups, and identity/history fixtures passed."
