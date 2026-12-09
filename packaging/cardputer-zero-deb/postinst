@@ -65,6 +65,13 @@ run_user() {
 
 installed_previously=0
 [[ -s "$STATE_ROOT/installed-user" ]] && installed_previously=1
+# A first package install with no existing Companion identity is the only
+# case that receives the one-time GUI radio-setup prompt. Capture this before
+# the service starts and creates sim_data/identity/_main.id.
+fresh_radio_setup=0
+if (( ! installed_previously )) && [[ ! -s "$RUNTIME/sim_data/identity/_main.id" ]]; then
+  fresh_radio_setup=1
+fi
 was_user_active=0
 was_user_enabled=0
 [[ -f "$USER_UNIT" ]] && run_user "$SYSTEMCTL" --user is-active --quiet meshcore-companion.service && was_user_active=1
@@ -191,6 +198,13 @@ fi
 install -d -m 0755 "$STATE_ROOT"
 install -m 0644 /dev/null "$STATE_ROOT/installed-user"
 printf '%s\n' "$USER_NAME" > "$STATE_ROOT/installed-user"
+if (( fresh_radio_setup )); then
+  install -d -o "$USER_NAME" -g "$(id -gn "$USER_NAME")" -m 0700 "$history"
+  if [[ ! -e "$history/radio-setup-complete" ]]; then
+    install -o "$USER_NAME" -g "$(id -gn "$USER_NAME")" -m 0600 /dev/null \
+      "$history/radio-setup-pending"
+  fi
+fi
 legacy_desktop="$APP_LAUNCH_ROOT/applications/meshcore.desktop"
 if [[ -f "$legacy_desktop" ]] && grep -qx 'Name=MeshCore' "$legacy_desktop" && \
    grep -q 'meshcore-linux-lvgl-app' "$legacy_desktop"; then

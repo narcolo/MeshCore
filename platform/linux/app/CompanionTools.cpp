@@ -10,9 +10,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <poll.h>
 #include <random>
 #include <sys/socket.h>
+#include <syslog.h>
 #include <arpa/inet.h>
 #include <netdb.h>
 #include <unistd.h>
@@ -33,13 +35,15 @@ constexpr uint8_t kRespError = 1, kRespContactsStart = 2, kRespContact = 3;
 constexpr uint8_t kRespContactsEnd = 4, kRespSent = 6, kRespAdvertPath = 22;
 constexpr uint8_t kRespSelfInfo = 5, kRespDeviceInfo = 13;
 constexpr uint8_t kRespCliReply = 29;
+constexpr uint8_t kRespDefaultFloodScope = 28;
 constexpr uint8_t kCmdSendBinaryReq = 50;
 constexpr uint8_t kCmdSendControlData = 55;
+constexpr uint8_t kCmdSendAnonReq = 57;
+constexpr uint8_t kPushBinaryResponse = 0x8c;
 constexpr uint8_t kPushAdvert = 0x80, kPushPathUpdated = 0x81, kPushAck = 0x82, kPushStatus = 0x87;
 constexpr uint8_t kPushMessageWaiting = 0x83, kPushTrace = 0x89, kPushNewAdvert = 0x8a;
 constexpr uint8_t kPushContactDeleted = 0x8f, kPushContactsFull = 0x90;
 constexpr uint8_t kPushLoginSuccess = 0x85, kPushLoginFail = 0x86;
-constexpr uint8_t kPushBinaryResponse = 0x8c;
 constexpr uint8_t kPushControlData = 0x8e;
 
 uint32_t readU32(const uint8_t* p) {
@@ -78,6 +82,22 @@ bool readExact(int fd, uint8_t* data, size_t size, int timeout_ms) {
     return false;
   }
   return true;
+}
+
+bool rejectAnonymousRegionsReply(size_t frame_length, const char* reason,
+                                 std::string& error, size_t nul_offset = SIZE_MAX) {
+  char diagnostic[160];
+  if (nul_offset == SIZE_MAX) {
+    std::snprintf(diagnostic, sizeof(diagnostic),
+        "anonymous_regions_reject frame_length=%zu reason=%s", frame_length, reason);
+  } else {
+    std::snprintf(diagnostic, sizeof(diagnostic),
+        "anonymous_regions_reject frame_length=%zu reason=%s nul_offset=%zu",
+        frame_length, reason, nul_offset);
+  }
+  error = diagnostic;
+  syslog(LOG_WARNING, "%s", diagnostic);
+  return false;
 }
 } // namespace
 
@@ -327,6 +347,132 @@ bool CompanionTools::initialize(std::vector<uint8_t>& self_info, std::vector<uin
   if (!sendCommand({kCmdDeviceQuery, 14}, error) ||
       !waitResponse(kRespDeviceInfo, device_info, timeout_ms, error)) return false;
   return true;
+}
+
+bool CompanionTools::readRadioSetup(RadioSetupSettings& settings, std::string& error,
+                                    int timeout_ms) {
+  std::vector<uint8_t> self_info;
+  std::vector<uint8_t> start{kCmdAppStart, 0, 0, 0, 0, 0, 0, 0};
+  const std::string app_name = "MeshCore Linux Radio Setup";
+  start.insert(start.end(), app_name.begin(), app_name.end());
+  start.push_back(0);
+  if (!sendCommand(start, error) || !waitResponse(kRespSelfInfo, self_info, timeout_ms, error))
+    return false;
+  constexpr size_t kRadioOffset = 48;
+  constexpr size_t kNameOffset = 58;
+  if (self_info.size() < kNameOffset) {
+    error = "short Companion self-info while reading radio setup";
+    return false;
+  }
+  RadioSetupSettings decoded;
+  decoded.frequency_khz = readU32(self_info.data() + kRadioOffset);
+  decoded.bandwidth_hz = readU32(self_info.data() + kRadioOffset + 4);
+  decoded.spreading_factor = self_info[kRadioOffset + 8];
+  decoded.coding_rate = self_info[kRadioOffset + 9];
+  decoded.node_name.assign(reinterpret_cast<const char*>(self_info.data() + kNameOffset),
+                           self_info.size() - kNameOffset);
+  if (decoded.node_name.size() > 31) decoded.node_name.resize(31);
+
+  std::vector<uint8_t> device_info;
+  if (!sendCommand({kCmdDeviceQuery, 14}, error) ||
+      !waitResponse(kRespDeviceInfo, device_info, timeout_ms, error)) return false;
+  if (device_info.size() < 82) {
+    error = "Companion does not expose path-hash settings";
+    return false;
+  }
+  decoded.path_hash_mode = device_info[81];
+  if (decoded.path_hash_mode > 2) {
+    error = "Companion returned an invalid path-hash mode";
+    return false;
+  }
+  if (!sendCommand({64}, error)) return false;
+  std::vector<uint8_t> scope;
+  if (!waitResponse(kRespDefaultFloodScope, scope, timeout_ms, error)) return false;
+  if (scope.size() != 1 && scope.size() != 48) {
+    error = "malformed default flood-scope response";
+    return false;
+  }
+  if (scope.size() == 48) {
+    const char* name = reinterpret_cast<const char*>(scope.data() + 1);
+    decoded.flood_scope_name.assign(name, strnlen(name, 31));
+    decoded.flood_scope_key.assign(scope.begin() + 32, scope.begin() + 48);
+  }
+  settings = std::move(decoded);
+  error.clear();
+  return true;
+}
+
+bool CompanionTools::setAdvertName(const std::string& name, std::string& error,
+                                   int timeout_ms) {
+  if (name.empty() || name.size() > 31 || name.find('\0') != std::string::npos) {
+    error = "node name must contain 1..31 UTF-8 bytes";
+    return false;
+  }
+  std::vector<uint8_t> command{8};
+  command.insert(command.end(), name.begin(), name.end());
+  if (!sendCommand(command, error)) return false;
+  std::vector<uint8_t> response;
+  return waitResponse(0, response, timeout_ms, error);
+}
+
+bool CompanionTools::setRadioParams(uint32_t frequency_khz, uint32_t bandwidth_hz,
+                                    uint8_t spreading_factor, uint8_t coding_rate,
+                                    std::string& error, int timeout_ms) {
+  std::vector<uint8_t> command{11};
+  appendU32(command, frequency_khz);
+  appendU32(command, bandwidth_hz);
+  command.push_back(spreading_factor);
+  command.push_back(coding_rate);
+  if (!sendCommand(command, error)) return false;
+  std::vector<uint8_t> response;
+  return waitResponse(0, response, timeout_ms, error);
+}
+
+bool CompanionTools::setPathHashMode(uint8_t mode, std::string& error, int timeout_ms) {
+  if (mode > 2) { error = "path-hash size must be 1, 2, or 3 bytes"; return false; }
+  if (!sendCommand({61, 0, mode}, error)) return false;
+  std::vector<uint8_t> response;
+  return waitResponse(0, response, timeout_ms, error);
+}
+
+bool CompanionTools::setDefaultFloodScope(const std::string& name,
+                                          const std::vector<uint8_t>& key,
+                                          std::string& error, int timeout_ms) {
+  if (name.empty()) {
+    if (!key.empty()) { error = "empty flood scope must not have a key"; return false; }
+    if (!sendCommand({63}, error)) return false;
+  } else {
+    if (name.size() > 30 || name.find('\0') != std::string::npos || key.size() != 16) {
+      error = "flood scope requires a name of at most 30 bytes and a 16-byte key";
+      return false;
+    }
+    std::vector<uint8_t> command(48, 0);
+    command[0] = 63;
+    std::copy(name.begin(), name.end(), command.begin() + 1);
+    std::copy(key.begin(), key.end(), command.begin() + 32);
+    if (!sendCommand(command, error)) return false;
+  }
+  std::vector<uint8_t> response;
+  return waitResponse(0, response, timeout_ms, error);
+}
+
+bool CompanionTools::sendRepeaterCliCommand(const std::vector<uint8_t>& key,
+                                             const std::string& command_text,
+                                             std::string& error, int timeout_ms) {
+  if (key.size() != 32 || command_text.empty() || command_text.size() > 160 ||
+      command_text.find('\0') != std::string::npos) {
+    error = "invalid repeater CLI request";
+    return false;
+  }
+  // TXT_TYPE_CLI_COMMAND is routed through the saved contact's path. Only
+  // callers that resolved a full saved public key may use this helper.
+  std::vector<uint8_t> command{2, 3, 0};
+  appendU32(command, static_cast<uint32_t>(std::time(nullptr)));
+  command.insert(command.end(), key.begin(), key.begin() + 6);
+  command.insert(command.end(), command_text.begin(), command_text.end());
+  if (!sendCommand(command, error)) return false;
+  std::vector<uint8_t> response;
+  return waitResponse(kRespSent, response, timeout_ms, error);
 }
 
 bool CompanionTools::waitFrame(std::vector<uint8_t>& frame, int timeout_ms, std::string& error) {
@@ -690,19 +836,91 @@ bool CompanionTools::beginNeighboursRequest(const std::vector<uint8_t>& key, uin
 }
 
 bool CompanionTools::sendRepeaterDiscoveryRequest(uint32_t& tag, std::string& error,
-                                                  int timeout_ms) {
+                                                  int timeout_ms,
+                                                  bool include_full_public_key) {
   // Official Companion v8+ zero-hop control-data command. The control payload
-  // is NODE_DISCOVER_REQ | prefix-only, repeater type bit, and correlation tag.
+  // is NODE_DISCOVER_REQ, repeater type filter, and correlation tag. Bit zero
+  // requests prefix-only responses; the Radio setup wizard needs the full key.
   std::random_device random;
   tag = 0;
   while (tag == 0) {
     for (int i = 0; i < 4; ++i) tag |= static_cast<uint32_t>(random() & 0xff) << (i * 8);
   }
-  std::vector<uint8_t> command{kCmdSendControlData, 0x81, 0x04}; // repeater type bit (ADV_TYPE_REPEATER=2)
+  std::vector<uint8_t> command{kCmdSendControlData,
+                               static_cast<uint8_t>(include_full_public_key ? 0x80 : 0x81),
+                               0x04}; // repeater type bit (ADV_TYPE_REPEATER=2)
   appendU32(command, tag);
   if (!sendCommand(command, error)) return false;
   std::vector<uint8_t> response;
   return waitResponse(0, response, timeout_ms, error);
+}
+
+bool CompanionTools::sendAnonymousRegionsRequest(const std::vector<uint8_t>& public_key,
+                                                  uint32_t& tag,
+                                                  uint32_t& estimated_timeout_ms,
+                                                  std::string& error, int timeout_ms) {
+  if (public_key.size() != 32) {
+    error = "anonymous regions request requires a 32-byte public key";
+    return false;
+  }
+  // Official CMD_SEND_ANON_REQ: full destination public key followed by
+  // ANON_REQ_TYPE_REGIONS (0x01) and an empty received path for direct reply.
+  std::vector<uint8_t> command{kCmdSendAnonReq};
+  command.insert(command.end(), public_key.begin(), public_key.end());
+  command.push_back(0x01);
+  command.push_back(0x00);
+  if (!sendCommand(command, error)) return false;
+  std::vector<uint8_t> response;
+  if (!waitResponse(kRespSent, response, timeout_ms, error) || response.size() < 10) {
+    if (error.empty()) error = "malformed anonymous regions send response";
+    return false;
+  }
+  tag = readU32(&response[2]);
+  estimated_timeout_ms = readU32(&response[6]);
+  error.clear();
+  return true;
+}
+
+bool CompanionTools::decodeAnonymousRegionsReply(const std::vector<uint8_t>& frame,
+                                                  uint32_t expected_tag,
+                                                  AnonymousRegionsReply& reply,
+                                                  std::string& error) {
+  // PUSH_CODE_BINARY_RESPONSE: code, reserved, request tag, responder time,
+  // then comma-separated region names. MeshCore's AES block encryption zero
+  // pads the plaintext, and the decrypted length retains that padding, so
+  // strip terminal NUL padding before parsing the region list.
+  constexpr size_t header_size = 10;
+  if (frame.size() < header_size)
+    return rejectAnonymousRegionsReply(frame.size(), "short_header", error);
+  if (frame[0] != kPushBinaryResponse)
+    return rejectAnonymousRegionsReply(frame.size(), "unexpected_code", error);
+  if (readU32(&frame[2]) != expected_tag)
+    return rejectAnonymousRegionsReply(frame.size(), "request_tag_mismatch", error);
+  AnonymousRegionsReply decoded;
+  decoded.responder_time = readU32(&frame[6]);
+  std::string_view names(reinterpret_cast<const char*>(frame.data() + header_size),
+                         frame.size() - header_size);
+  while (!names.empty() && names.back() == '\0') names.remove_suffix(1);
+  size_t offset = 0;
+  while (offset < names.size()) {
+    const size_t end = names.find(',', offset);
+    const std::string_view raw_name = names.substr(offset, end == std::string_view::npos
+        ? names.size() - offset : end - offset);
+    const size_t nul_in_name = raw_name.find('\0');
+    if (nul_in_name != std::string_view::npos) {
+      const size_t nul_offset = header_size + offset + nul_in_name;
+      return rejectAnonymousRegionsReply(frame.size(), "embedded_nul", error, nul_offset);
+    }
+    std::string name(raw_name);
+    while (!name.empty() && std::isspace(static_cast<unsigned char>(name.front()))) name.erase(name.begin());
+    while (!name.empty() && std::isspace(static_cast<unsigned char>(name.back()))) name.pop_back();
+    if (!name.empty()) decoded.names.push_back(std::move(name));
+    if (end == std::string_view::npos) break;
+    offset = end + 1;
+  }
+  reply = std::move(decoded);
+  error.clear();
+  return true;
 }
 
 bool CompanionTools::decodeRepeaterDiscoveryReply(const std::vector<uint8_t>& frame,
@@ -724,6 +942,8 @@ bool CompanionTools::decodeRepeaterDiscoveryReply(const std::vector<uint8_t>& fr
   decoded.rssi_dbm = static_cast<int8_t>(frame[2]);
   decoded.path_len = frame[3];
   decoded.public_key_prefix.assign(payload + 6, payload + 14);
+  if (frame.size() >= transport_header_size + 6 + 32)
+    decoded.public_key.assign(payload + 6, payload + 6 + 32);
   reply = std::move(decoded);
   return true;
 }

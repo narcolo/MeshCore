@@ -1,13 +1,16 @@
 {
   "package_name": "meshcore-companion",
-  "version": "1.19.0.cardputer.zero.6",
+  "version": "1.19.0.cardputer.zero.7",
   "app_name": "MeshCore for M5 CardputerZero",
   "bin_name": "meshcore-companion-gui",
-  "description": "Full MeshCore Companion radio service and keyboard-driven LVGL app for M5 CardputerZero.",
+  "description": "MeshCore Companion runs in the background, even when the GUI is closed. This independent Linux port based on upstream MeshCore Companion installs a systemd system service under the selected non-root account and a keyboard-driven LVGL app in AppLaunch. On fresh install the package starts Companion immediately and enables it at boot. On upgrade it preserves whether Companion was running and enabled at boot. Autostart starts Companion, not the GUI; open MeshCore from AppLaunch to use it. Setup → Radio setup → Wizard configures node name, a matching preset or custom frequency/bandwidth/SF/CR, path-hash length, and Flood scope, then offers Review and apply. Manual setup edits frequency, bandwidth, SF, or CR; Network (path, scope) edits routing settings. Tools → GPS contains GNSS Status and Share my position. Tools → Flood Advert and Tools → Zero-hop Advert can include one GPS fix after explicit confirmation. Requires M5 CardputerZero, CAP LoRa-1262, and a suitable antenna. Coordinates are never added automatically. See the README for first-time setup, support, and license details.",
   "store": {
-    "summary": "MeshCore radio Companion and keyboard-first messaging app for CardputerZero.",
-    "description": "Full package for M5 CardputerZero with CAP LoRa-1262. Installs the MeshCore Linux Companion as a background system service and the keyboard-driven LVGL app in AppLaunch. Includes channel and direct messaging, persistent local history, contact management, repeater tools, and BLE access from the official MeshCore mobile app. First-time radio settings are configured over BLE. Requires a CAP LoRa-1262 module and antenna. See the project README for setup, licenses, and support.",
-    "categories": ["Radio & Comms", "Hardware & IoT"],
+    "summary": "MeshCore Companion runs in the background, even when the GUI is closed.",
+    "description": "MeshCore Companion runs in the background, even when the GUI is closed. This independent Linux port based on upstream MeshCore Companion installs a systemd system service under the selected non-root account and a keyboard-driven LVGL app in AppLaunch. On fresh install the package starts Companion immediately and enables it at boot. On upgrade it preserves whether Companion was running and enabled at boot. Autostart starts Companion, not the GUI; open MeshCore from AppLaunch to use it. Setup → Radio setup → Wizard configures node name, a matching preset or custom frequency/bandwidth/SF/CR, path-hash length, and Flood scope, then offers Review and apply. Manual setup edits frequency, bandwidth, SF, or CR; Network (path, scope) edits routing settings. Tools → GPS contains GNSS Status and Share my position. Tools → Flood Advert and Tools → Zero-hop Advert can include one GPS fix after explicit confirmation. Requires M5 CardputerZero, CAP LoRa-1262, and a suitable antenna. Coordinates are never added automatically. See the README for first-time setup, support, and license details.",
+    "categories": [
+      "Radio & Comms",
+      "Hardware & IoT"
+    ],
     "screenshots": [
       "docs/screenshots/release/channels-320x170.png",
       "docs/screenshots/release/conversation-320x170.png",
@@ -16,8 +19,11 @@
     "icon": "platform/linux/app/meshcore-native-linux.png",
     "license": "MIT",
     "source_repo": "https://github.com/narcolo/meshcore-cardputer-zero",
-    "author": {"github": "narcolo", "display_name": "Aleksei Rads"},
-    "share_code": "MCZ6",
+    "author": {
+      "github": "narcolo",
+      "display_name": "Aleksei Rads"
+    },
+    "share_code": "MCZP",
     "permissions": {
       "camera": false,
       "microphone": false,

@@ -29,7 +29,13 @@ enum class UiScreen { Channels, ChannelManagement, Contacts, Tools, RepeaterDisc
                       RepeaterStatus, RepeaterNeighbours, GnssStatus, SharePositionDestinations,
                       SharePositionConfirm, SharePositionWaiting, SharePositionResult,
                       AdvertLocationChoice, AdvertLocationWaiting, AdvertLocationFallback,
-                      Conversation, Service, KeyboardSettings,
+                      Conversation, Service, CompanionMenu, GpsMenu,
+                      RadioSetupMenu, RadioProfileOptions,
+                      RadioSetupName, RadioSetupProfiles,
+                      RadioSetupPathHash, RadioSetupScope, RadioSetupManualScope,
+                      RadioSetupDiscoveryConfirm, RadioSetupDiscoveryResults,
+                      RadioSetupReview, RadioSetupResult, RadioProfileEditor,
+                      RadioProfileConfirm, RadioProfileResult, KeyboardSettings,
                       LanguageSettings, ThemeSettings, About };
 enum class UiKey { Up, Down, Left, Right, Enter, Send, Back, Backspace, Delete, Tab, PageUp, PageDown, Home, End, Actions, Service, Refresh };
 enum class ServiceAction { None, Start, Stop, Enable, Disable };
@@ -52,6 +58,17 @@ struct SharePositionDestination {
   bool channel = false;
   uint8_t channel_index = 0;
   std::string public_key;
+  std::string name;
+};
+
+struct RadioScopeChoice {
+  std::string name;
+  std::vector<uint8_t> key;
+  std::vector<std::string> repeaters;
+};
+
+struct RadioScopeTarget {
+  std::vector<uint8_t> public_key;
   std::string name;
 };
 
@@ -125,15 +142,20 @@ class CompanionUi {
   const std::string& loginStatus() const { return login_status_; }
   bool textEntryFocused() const { return (screen_ == UiScreen::Conversation && composer_focused_) ||
       (screen_ == UiScreen::RepeaterPassword && !login_custom_remember_focus_) ||
+      (screen_ == UiScreen::RadioProfileEditor && radio_profile_field_editing_) ||
       (screen_ == UiScreen::ChannelManagement &&
        (channel_management_state_ == ChannelManagementState::NameEntry ||
-        channel_management_state_ == ChannelManagementState::SharedKeyEntry)); }
+        channel_management_state_ == ChannelManagementState::SharedKeyEntry)) ||
+      screen_ == UiScreen::RadioSetupName || screen_ == UiScreen::RadioSetupManualScope; }
   KeyboardLayout keyboardLayout() const { return keyboard_layout_; }
   UiLanguage language() const { return language_; }
   size_t languageSelection() const { return language_selection_; }
   UiTheme theme() const { return theme_; }
   size_t themeSelection() const { return theme_selection_; }
   size_t serviceSelectionForTest() const { return service_selection_; }
+  size_t companionMenuSelectionForTest() const { return companion_menu_selection_; }
+  size_t gpsMenuSelectionForTest() const { return gps_menu_selection_; }
+  size_t radioSetupMenuSelectionForTest() const { return radio_setup_menu_selection_; }
   void setAppVersionForTest(std::string version) { app_version_ = std::move(version); }
   const std::string& appVersion() const { return app_version_; }
   const std::string& languageStatus() const { return language_status_; }
@@ -141,6 +163,10 @@ class CompanionUi {
   const std::string& keyboardLayoutStatus() const { return keyboard_layout_status_; }
   UiScreen screen() const { return screen_; }
   uint64_t renderGeneration() const { return render_generation_; }
+  uint32_t rootChildCountForTest() const { return root_ ? lv_obj_get_child_count(root_) : 0; }
+  std::string pageTitleForTest() const {
+    return status_header_ ? status_header_->pageTitleForTest() : std::string{};
+  }
   size_t selectedChannel() const { return selected_channel_; }
   size_t channelOffset() const { return channel_offset_; }
   size_t selectedContact() const { return selected_contact_; }
@@ -154,6 +180,30 @@ class CompanionUi {
   int32_t detailScrollPosition() const;
   int composerHeight() const { return composer_height_; }
   int32_t editorScrollPosition() const { return textarea_ ? lv_obj_get_scroll_y(textarea_) : 0; }
+  int32_t radioTextEntryVerticalScrollForTest() const {
+    return (textarea_ && (screen_ == UiScreen::RadioSetupName ||
+                          screen_ == UiScreen::RadioSetupManualScope))
+        ? lv_obj_get_scroll_y(textarea_) : -1;
+  }
+  bool radioTextEntryLabelFitsForTest() const {
+    if (!textarea_ || (screen_ != UiScreen::RadioSetupName &&
+                       screen_ != UiScreen::RadioSetupManualScope)) return false;
+    lv_area_t field{}, text{};
+    lv_obj_get_coords(textarea_, &field);
+    lv_obj_get_coords(lv_textarea_get_label(textarea_), &text);
+    return text.y1 >= field.y1 + 2 && text.y2 <= field.y2 - 2;
+  }
+  bool singleLineInputLabelFitsForTest() const {
+    if (!textarea_ || !((screen_ == UiScreen::ChannelManagement &&
+          (channel_management_state_ == ChannelManagementState::NameEntry ||
+           channel_management_state_ == ChannelManagementState::SharedKeyEntry)) ||
+          screen_ == UiScreen::RepeaterPassword || screen_ == UiScreen::RadioSetupName ||
+          screen_ == UiScreen::RadioSetupManualScope)) return false;
+    lv_area_t field{}, text{};
+    lv_obj_get_coords(textarea_, &field);
+    lv_obj_get_coords(lv_textarea_get_label(textarea_), &text);
+    return text.y1 >= field.y1 + 2 && text.y2 <= field.y2 - 2;
+  }
   uint32_t editorCursorPosition() const {
     return textarea_ ? lv_textarea_get_cursor_pos(textarea_) : 0;
   }
@@ -207,6 +257,46 @@ class CompanionUi {
   const std::string& channelNameEntry() const { return channel_name_entry_; }
   const std::vector<Channel>& channelsForTest() const { return channels_; }
   uint8_t channelSlotCount() const { return channel_slot_count_; }
+  const RadioSetupSettings& radioSetupLiveForTest() const { return radio_setup_live_; }
+  const RadioSetupSettings& radioSetupPendingForTest() const { return radio_setup_pending_; }
+  const std::vector<RadioScopeChoice>& radioScopeChoicesForTest() const { return radio_scope_choices_; }
+  size_t radioScopeDiscoveredForTest() const { return radio_scope_discovered_count_; }
+  bool radioScopeDiscoveryActiveForTest() const { return radio_setup_scan_active_; }
+  size_t radioScopeResolvedForTest() const { return radio_scope_resolved_count_; }
+  size_t radioScopeRequestsSentForTest() const { return radio_scope_requests_sent_; }
+  size_t radioScopeValidRepliesForTest() const { return radio_scope_valid_replies_; }
+  size_t radioScopeNoScopeRepliesForTest() const { return radio_scope_no_scope_replies_; }
+  size_t radioScopeNoRepliesForTest() const { return radio_scope_no_reply_count_; }
+  size_t radioScopeQueryErrorsForTest() const { return radio_scope_query_errors_; }
+  size_t radioScopeInvalidRepliesForTest() const { return radio_scope_invalid_replies_; }
+  size_t contactCountForTest() const { return contacts_.size(); }
+  const std::string& radioScopeOutcomeForTest() const { return radio_scope_outcome_key_; }
+  uint32_t radioScopePendingTagForTest() const { return radio_scope_pending_tag_; }
+  size_t radioScopeSelectionForTest() const { return radio_scope_selection_; }
+  size_t radioScopePageOffsetForTest() const { return radio_scope_page_offset_; }
+  const std::string& radioSetupResultForTest() const { return radio_setup_result_; }
+  const std::string& radioSetupDetailsForTest() const { return radio_setup_error_; }
+  const std::string& radioSetupNameEntryForTest() const { return radio_setup_name_entry_; }
+  size_t radioProfileSelectionForTest() const { return radio_profile_selection_; }
+  size_t radioProfileOffsetForTest() const { return radio_profile_offset_; }
+  size_t radioProfileCountForTest() const;
+  size_t radioHashSelectionForTest() const { return radio_hash_selection_; }
+  const std::string& radioScopeEntryForTest() const { return radio_scope_entry_; }
+  void expireRadioScopeQueryForTest() {
+    radio_scope_query_deadline_ = std::chrono::steady_clock::now();
+    pollCompanion(0);
+  }
+  bool serviceRowVisibleForTest(size_t index) const {
+    if (screen_ != UiScreen::Service || !content_) return false;
+    const int row_y = 1 + static_cast<int>(index) * 26 -
+        static_cast<int>(lv_obj_get_scroll_y(content_));
+    return row_y >= 0 && row_y + 25 <= lv_obj_get_height(content_);
+  }
+  bool radioSetupActiveForTest() const { return radio_setup_active_; }
+  const RadioSetupSettings& radioProfileDraftForTest() const { return radio_profile_editor_draft_; }
+  size_t radioProfileFieldForTest() const { return radio_profile_editor_field_; }
+  bool radioProfileEditingFieldForTest() const { return radio_profile_field_editing_; }
+  const std::string& radioProfileErrorForTest() const { return radio_profile_error_; }
 
  private:
   std::string tr(std::string_view key) const { return uiText(language_, key); }
@@ -233,12 +323,33 @@ class CompanionUi {
   void renderAdvertLocationFallback();
   void renderConversation();
   void renderService();
+  void renderCompanionMenu();
+  void renderGpsMenu();
+  void renderRadioSetupMenu();
+  void renderRadioProfileOptions();
   void renderKeyboardSettings();
   void renderLanguageSettings();
   void renderThemeSettings();
   void renderAbout();
+  void renderRadioSetup();
+  void renderRadioProfileEditor();
+  void renderRadioProfileConfirm();
+  void renderRadioProfileResult();
   void renderTools();
   void renderRepeaterDiscovery();
+  bool beginRadioSetup(bool fresh_wizard = false, bool network_only = false);
+  bool beginRadioProfileEditor(bool standalone);
+  void finishRadioProfileEditor();
+  void cancelRadioProfileEditor();
+  bool commitRadioProfileField();
+  void applyStandaloneRadioProfile();
+  void cancelRadioSetup(bool restore_early_profile);
+  void beginRadioScopeScan();
+  void finishRadioScopeScan();
+  void sendNextRadioScopeQuery();
+  void handleRadioScopeResponse(const Event& event);
+  void applyRadioSetup();
+  void enterRadioSetupReview();
   void startRepeaterDiscovery();
   void handleRepeaterDiscoveryEvent(const Event& event);
   void openSelectedChannel();
@@ -490,6 +601,63 @@ class CompanionUi {
   bool has_reading_offset_snapshot_ = false;
   size_t selected_message_ = 0;
   size_t service_selection_ = 0;
+  size_t companion_menu_selection_ = 0;
+  size_t gps_menu_selection_ = 0;
+  size_t radio_setup_menu_selection_ = 0;
+  size_t radio_setup_selection_ = 0;
+  size_t radio_profile_selection_ = 0;
+  size_t radio_profile_offset_ = 0;
+  size_t radio_hash_selection_ = 0;
+  size_t radio_profile_editor_field_ = 0;
+  size_t radio_profile_option_selection_ = 0;
+  size_t radio_profile_option_offset_ = 0;
+  int radio_profile_error_field_ = -1;
+  size_t radio_scope_selection_ = 0;
+  size_t radio_scope_page_offset_ = 0;
+  bool radio_scope_dispatch_pending_ = false;
+  size_t radio_review_offset_ = 0;
+  RadioSetupSettings radio_setup_live_;
+  RadioSetupSettings radio_setup_pending_;
+  RadioSetupSettings radio_setup_early_original_;
+  RadioSetupSettings radio_profile_editor_draft_;
+  std::vector<RadioScopeChoice> radio_scope_choices_;
+  std::vector<RadioScopeTarget> radio_scope_targets_;
+  std::vector<std::string> radio_scope_seen_prefixes_;
+  std::vector<std::string> radio_scope_queried_public_keys_;
+  size_t radio_scope_target_index_ = 0;
+  size_t radio_scope_discovered_count_ = 0;
+  size_t radio_scope_resolved_count_ = 0;
+  size_t radio_scope_requests_sent_ = 0;
+  size_t radio_scope_valid_replies_ = 0;
+  size_t radio_scope_no_scope_replies_ = 0;
+  size_t radio_scope_no_reply_count_ = 0;
+  size_t radio_scope_query_errors_ = 0;
+  size_t radio_scope_invalid_replies_ = 0;
+  uint32_t radio_scope_pending_tag_ = 0;
+  std::vector<uint8_t> radio_scope_pending_key_;
+  std::string radio_scope_pending_name_;
+  std::string radio_scope_outcome_key_;
+  std::string radio_scope_query_error_;
+  bool radio_setup_active_ = false;
+  bool radio_profile_editor_standalone_ = false;
+  bool radio_profile_field_editing_ = false;
+  bool radio_profile_result_return_confirm_ = false;
+  bool radio_setup_fresh_wizard_ = false;
+  bool radio_setup_network_only_ = false;
+  bool radio_setup_early_profile_applied_ = false;
+  bool radio_setup_scan_active_ = false;
+  bool radio_setup_queries_pending_ = false;
+  size_t radio_scope_queries_outstanding_ = 0;
+  std::chrono::steady_clock::time_point radio_scope_query_deadline_{};
+  std::string radio_setup_name_entry_;
+  std::string radio_scope_entry_;
+  std::string radio_setup_error_;
+  std::string radio_setup_result_;
+  std::string radio_profile_entry_;
+  std::string radio_profile_error_;
+  std::string radio_profile_result_;
+  std::string radio_setup_marker_path_;
+  std::string radio_setup_pending_marker_path_;
   size_t keyboard_layout_selection_ = 0;
   KeyboardLayout keyboard_layout_ = KeyboardLayout::US;
   std::string keyboard_layout_status_;

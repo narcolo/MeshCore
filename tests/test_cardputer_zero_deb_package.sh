@@ -46,10 +46,10 @@ printf 'configured radio fixture\n' > "$HOME_TEST/meshcore-native-linux-test/rea
 printf 'channel history fixture\n' > "$HOME_TEST/.local/state/meshcore-cardputer/channel-history-v2-test.bin"
 printf 'dm history fixture\n' > "$HOME_TEST/.local/state/meshcore-cardputer/direct-history-v1-test.bin"
 printf 'contact table fixture\n' > "$HOME_TEST/meshcore-native-linux-test/real-radio-ble-rxdiag/sim_data/contacts3"
-install -d "$HOME_TEST/.local/lib/meshcore-companion/releases/1.19.0.cardputer.zero.5"
-printf 'old executable fixture\n' > "$HOME_TEST/.local/lib/meshcore-companion/releases/1.19.0.cardputer.zero.5/companion"
-chmod +x "$HOME_TEST/.local/lib/meshcore-companion/releases/1.19.0.cardputer.zero.5/companion"
-ln -s "$HOME_TEST/.local/lib/meshcore-companion/releases/1.19.0.cardputer.zero.5" \
+install -d "$HOME_TEST/.local/lib/meshcore-companion/releases/1.19.0.cardputer.zero.6"
+printf 'old executable fixture\n' > "$HOME_TEST/.local/lib/meshcore-companion/releases/1.19.0.cardputer.zero.6/companion"
+chmod +x "$HOME_TEST/.local/lib/meshcore-companion/releases/1.19.0.cardputer.zero.6/companion"
+ln -s "$HOME_TEST/.local/lib/meshcore-companion/releases/1.19.0.cardputer.zero.6" \
   "$HOME_TEST/.local/lib/meshcore-companion/releases/current"
 identity_before="$(find "$HOME_TEST/meshcore-native-linux-test/real-radio-ble-rxdiag/sim_data" -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)"
 history_before="$(find "$HOME_TEST/.local/state/meshcore-cardputer" -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)"
@@ -102,12 +102,17 @@ printf 'inactive disabled\n' > "$MESHCORE_TEST_SYSTEMD_STATE"
 "$FRESH_STAGE/DEBIAN/postinst" configure
 [[ "$(cat "$MESHCORE_TEST_SYSTEMD_STATE")" == 'active enabled' ]]
 [[ "$(cat "$FRESH_STAGE/var/lib/meshcore-companion/installed-user")" == "$(id -un)" ]]
+[[ -f "$FRESH_HOME/.local/state/meshcore-cardputer/radio-setup-pending" ]]
 [[ -d "$FRESH_HOME/meshcore-native-linux-test/real-radio-ble-rxdiag" ]]
 [[ "$(stat -c '%U' "$FRESH_HOME/meshcore-native-linux-test/real-radio-ble-rxdiag")" == "$(id -un)" ]]
 
 export MESHCORE_PACKAGE_ROOT="$STAGE" MESHCORE_PACKAGE_TEST_HOME="$HOME_TEST"
 export MESHCORE_APP_LAUNCH_ROOT="$TMP/APPLaunch"
 mkdir -p "$MESHCORE_APP_LAUNCH_ROOT/applications"
+# Model an upgrade from the prior Full package, which recorded the installing
+# user. Existing data alone must never trigger the first-install wizard.
+install -d "$STAGE/var/lib/meshcore-companion"
+printf '%s\n' "$(id -un)" > "$STAGE/var/lib/meshcore-companion/installed-user"
 printf 'active enabled\n' > "$MESHCORE_TEST_SYSTEMD_STATE"
 printf '[Desktop Entry]\nName=MeshCore\nExec=/old/meshcore-linux-lvgl-app\n' > "$MESHCORE_APP_LAUNCH_ROOT/applications/meshcore.desktop"
 install -d "$HOME_TEST/.local/backups/meshcore-companion"
@@ -116,6 +121,7 @@ install -d "$HOME_TEST/.local/backups/meshcore-companion"
    "$HOME_TEST/.local/lib/meshcore-companion/releases/$RELEASE_VERSION" ]]
 [[ "$(cat "$MESHCORE_TEST_SYSTEMD_STATE")" == 'active enabled' ]]
 [[ "$(cat "$STAGE/var/lib/meshcore-companion/installed-user")" == "$(id -un)" ]]
+[[ ! -e "$HOME_TEST/.local/state/meshcore-cardputer/radio-setup-pending" ]]
 [[ ! -e "$MESHCORE_APP_LAUNCH_ROOT/applications/meshcore.desktop" ]]
 identity_after="$(find "$HOME_TEST/meshcore-native-linux-test/real-radio-ble-rxdiag/sim_data" -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)"
 history_after="$(find "$HOME_TEST/.local/state/meshcore-cardputer" -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)"
@@ -124,14 +130,14 @@ history_after="$(find "$HOME_TEST/.local/state/meshcore-cardputer" -type f -prin
 find "$HOME_TEST/.local/backups/meshcore-companion" -name sim_data.tar -print -quit | grep -q .
 find "$HOME_TEST/.local/backups/meshcore-companion" -name gui-message-history.tar -print -quit | grep -q .
 
-# A separate .5-to-.6 upgrade with an intentionally stopped, disabled
+# A separate .6-to-.7 upgrade with an intentionally stopped, disabled
 # service must preserve those choices instead of auto-starting on upgrade.
 printf 'inactive disabled\n' > "$MESHCORE_TEST_SYSTEMD_STATE"
 rm -rf "$HOME_TEST/.local/lib/meshcore-companion/releases/$RELEASE_VERSION"
-install -d "$HOME_TEST/.local/lib/meshcore-companion/releases/1.19.0.cardputer.zero.5"
-printf 'previous executable fixture\n' > "$HOME_TEST/.local/lib/meshcore-companion/releases/1.19.0.cardputer.zero.5/companion"
-chmod +x "$HOME_TEST/.local/lib/meshcore-companion/releases/1.19.0.cardputer.zero.5/companion"
-ln -sfn "$HOME_TEST/.local/lib/meshcore-companion/releases/1.19.0.cardputer.zero.5" \
+install -d "$HOME_TEST/.local/lib/meshcore-companion/releases/1.19.0.cardputer.zero.6"
+printf 'previous executable fixture\n' > "$HOME_TEST/.local/lib/meshcore-companion/releases/1.19.0.cardputer.zero.6/companion"
+chmod +x "$HOME_TEST/.local/lib/meshcore-companion/releases/1.19.0.cardputer.zero.6/companion"
+ln -sfn "$HOME_TEST/.local/lib/meshcore-companion/releases/1.19.0.cardputer.zero.6" \
   "$HOME_TEST/.local/lib/meshcore-companion/releases/current"
 "$STAGE/DEBIAN/postinst" configure
 [[ "$(readlink -f "$HOME_TEST/.local/lib/meshcore-companion/releases/current")" == \

@@ -1,33 +1,71 @@
-# AppStore listing draft — review only
+# App Store listing draft — v1.19.0-cardputer-zero.7 review
 
 **Title:** MeshCore for M5 CardputerZero
-**Summary:** MeshCore radio Companion and keyboard-first messaging app for CardputerZero.
+
+**Summary:** MeshCore Companion runs in the background, even when the GUI is closed.
+
 **Categories:** Radio & Comms; Hardware & IoT
+
 **License:** MIT
-**Share code proposal:** `MCZ6` (must be accepted as unique by Developer Center at submission)
+
+**Permanent share code:** `MCZP`
+
 **Source:** https://github.com/narcolo/meshcore-cardputer-zero
-**Version:** `1.19.0.cardputer.zero.6` / About: `v1.19.0-cardputer-zero.6`
+
+**Candidate versions:** Debian `1.19.0.cardputer.zero.7`; About `v1.19.0-cardputer-zero.7`; GUI `0.2.0`; upstream Companion `1.19.0`
+
+**Package status (review note):** Local `.7` package built; its checksum is
+`c35d5cffdd8b91b9dd01803743ee33bccad427854ce141f9316b6e490b328228`. The
+Developer Center checker and exact-package hardware acceptance remain pending.
+
+**Polish summary:** Companion MeshCore działa w tle także po zamknięciu GUI.
 
 ## Description
 
-Full MeshCore package for M5 CardputerZero running Linux/ARM64 with the CAP LoRa-1262. Installs the Linux Companion as a background system service and the keyboard-driven LVGL app in AppLaunch. The Companion starts during installation and is enabled at boot. The GUI provides channels, contacts, direct messages, persistent local history, repeater tools, and Companion status and service controls. The Companion remains running when the GUI closes and provides BLE access to the official MeshCore mobile app.
+MeshCore Companion runs in the background, even when the GUI is closed. This independent Linux port based on upstream MeshCore Companion installs a systemd system service that runs under the selected non-root account, plus a keyboard-driven LVGL app in AppLaunch. On a fresh install, the package starts Companion immediately and enables it at boot. On an update, the installer preserves whether Companion was running and whether it was enabled at boot. Autostart starts Companion, not the GUI. Open MeshCore from AppLaunch to read and send messages or manage the service.
 
-**Hardware required:** M5 CardputerZero and CAP LoRa-1262 with a suitable LoRa antenna. Radio parameters must comply with local regulations and match the MeshCore network.
+The Companion keeps the node identity and radio available to the GUI over local TCP and to the official MeshCore mobile app over Bluetooth LE. Setup → Companion contains **Start now/Stop now** and **Start on boot** controls.
 
-**First radio setup:** Install the CAP with the device powered off and attach its antenna. Pair from the official MeshCore mobile app over Bluetooth. Open the Companion's settings, choose the local network's radio preset under Radio Settings → Choose Preset, or choose Custom and enter the network's parameters, then save. Configure region/flood scope separately only if the network operator requires it. Confirm reception from another node. The Cardputer GUI does not configure LoRa parameters or scope.
+In this release, **Setup → Radio setup → Wizard** configures the node name, a matching radio preset or custom frequency/bandwidth/SF/CR, path-hash length, and Flood scope, then shows **Review and apply**. Scope choices are **Discover from repeaters**, **Enter manually**, and **No scope**. **Setup → Radio setup → Manual setup** edits frequency, bandwidth, SF, or CR while keeping the other radio values. **Setup → Radio setup → Network (path, scope)** edits path-hash length and Flood scope separately.
 
-**Support:** Report bugs and suggestions at https://github.com/narcolo/meshcore-cardputer-zero/issues. Include the version shown in Setup → About and steps to reproduce.
+**Tools → GPS → GNSS Status** shows receiver state, satellites, coordinates, and fix age. **Tools → GPS → Share my position** lets the user choose a channel or Chat contact and confirm one position message. **Tools → Flood Advert** and **Tools → Zero-hop Advert** can include one current GPS fix after explicit confirmation. Coordinates are not added to ordinary messages or Adverts automatically, and a one-time location Advert does not change the saved Advert location policy.
 
-**License:** MeshCore for M5 CardputerZero is licensed under the MIT License. Bundled third-party components retain their respective licenses; see `license.txt` and the package's third-party notices.
+### Hardware required
 
-## Setup controls
+M5 CardputerZero running Linux/ARM64, an M5Stack CAP LoRa-1262, and a suitable LoRa antenna. Radio settings must match the intended mesh network and comply with local regulations.
 
-On the stock Cardputer Zero image tested for this candidate, Setup reports Companion state and offers Start/Stop and Start on boot controls for the fixed `meshcore-companion@<login>.service` unit. Requests use non-interactive `sudo -n` with fixed systemctl verbs/unit; they do not accept arbitrary commands. If device policy denies a request, the GUI reports that operation failure while continuing to show service status. The exact candidate still needs its physical permission check before submission.
+### First radio setup
+
+Install the CAP while the Cardputer is powered off and attach its antenna. In MeshCore, the primary first-time path is **Setup → Radio setup → Wizard**. Existing users can open **Setup → Radio setup → Manual setup** to change one radio field while retaining the others. BLE is an alternative: connect with the official mobile app, select the local radio preset or enter its LoRa settings, save, and verify reception. Ask the local network operator whether a Flood scope is required. Full steps and Polish menu labels are in `docs/CARDPUTER_ZERO_FIRST_TIME_SETUP.md`.
+
+### Support and license
+
+Report bugs, questions, or suggestions at https://github.com/narcolo/meshcore-cardputer-zero/issues. For bug reports, include the version shown in Setup → About and steps to reproduce.
+
+MeshCore for CardputerZero is licensed under the MIT License. Bundled third-party components retain their respective licenses; see `license.txt` and the package's third-party notices.
+
+### Polish description draft
+
+MeshCore Companion działa w tle nawet po zamknięciu okna aplikacji. Ten niezależny port Linux oparty na upstream MeshCore Companion instaluje usługę Companion oraz obsługiwaną klawiaturą aplikację LVGL w AppLaunch. Gdy Autostart jest włączony, Companion uruchamia się przy starcie systemu i odbiera wiadomości mesh bez otwierania GUI ani połączenia telefonu. Autostart uruchamia usługę Companion, nie GUI.
+
+Wersja `.7` dodaje kreator i ręczną konfigurację radia, wykrywanie zakresów Flood, GNSS Status, jednorazowe udostępnianie pozycji oraz opcjonalne współrzędne w Advert Flood i Zero-hop. Pozycja jest wysyłana wyłącznie po potwierdzeniu przez użytkownika.
+
+Wymagany sprzęt: M5 CardputerZero, CAP LoRa-1262 i antena LoRa. Instrukcja konfiguracji po polsku jest w `docs/CARDPUTER_ZERO_FIRST_TIME_SETUP.md`.
+
+## Setup controls and verification note
+
+Start/Stop and Start on boot were verified on CardputerZero hardware with the
+existing `.6` installation. The `.7` simulator suite and `.6`-to-`.7` package
+upgrade harness pass. The Developer Center checker and physical acceptance of
+this exact `.7` package remain pending. Boot-to-receive with the GUI never
+opened remains a separate hardware check unless verified end to end for `.7`.
 
 ## Screenshots
 
-All are native 320×170 simulator captures with fictional channels, contacts, and messages:
+All captures are native 320×170 simulator images using fictional data. Proposed core listing set:
 
-- `docs/screenshots/release/channels-320x170.png`
-- `docs/screenshots/release/conversation-320x170.png`
-- `docs/screenshots/release/setup-320x170.png`
+1. `docs/screenshots/release/channels-320x170.png`
+2. `docs/screenshots/release/conversation-320x170.png`
+3. `docs/screenshots/release/setup-320x170.png` (refreshed for the new Setup menu)
+
+Additional `.7` review captures show Radio setup, manual radio editing, Companion controls, and GPS in English and Polish under `docs/screenshots/store-v0.7/`.

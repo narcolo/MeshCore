@@ -241,6 +241,81 @@ int main() {
     assert(app.nextEvent(event, 0) && event.type == EventType::StatusResponse);
   }
 
+  // Radio setup uses only the official local Companion setters and readbacks.
+  {
+    FakeTransport io; CompanionTools app(io); std::string error;
+    RadioSetupSettings live;
+    live.node_name = "OldNode";
+    live.frequency_khz = 915000;
+    live.bandwidth_hz = 125000;
+    live.spreading_factor = 7;
+    live.coding_rate = 5;
+    live.path_hash_mode = 1;
+    live.flood_scope_name = "#Old";
+    live.flood_scope_key.assign(16, 0x33);
+    auto u32 = [](std::vector<uint8_t>& out, uint32_t value) {
+      for (int i = 0; i < 4; ++i) out.push_back(static_cast<uint8_t>(value >> (8 * i)));
+    };
+    io.on_send = [&](const std::vector<uint8_t>& command) {
+      if (command[0] == 1) {
+        std::vector<uint8_t> self(58 + live.node_name.size(), 0);
+        self[0] = 5;
+        for (int i = 0; i < 4; ++i) self[48 + i] = static_cast<uint8_t>(live.frequency_khz >> (8 * i));
+        for (int i = 0; i < 4; ++i) self[52 + i] = static_cast<uint8_t>(live.bandwidth_hz >> (8 * i));
+        self[56] = live.spreading_factor; self[57] = live.coding_rate;
+        std::copy(live.node_name.begin(), live.node_name.end(), self.begin() + 58);
+        io.incoming.push_back(std::move(self));
+      } else if (command == std::vector<uint8_t>({22, 14})) {
+        std::vector<uint8_t> device(82, 0); device[0] = 13; device[81] = live.path_hash_mode;
+        io.incoming.push_back(std::move(device));
+      } else if (command == std::vector<uint8_t>({64})) {
+        std::vector<uint8_t> scope(48, 0); scope[0] = 28;
+        std::copy(live.flood_scope_name.begin(), live.flood_scope_name.end(), scope.begin() + 1);
+        std::copy(live.flood_scope_key.begin(), live.flood_scope_key.end(), scope.begin() + 32);
+        io.incoming.push_back(std::move(scope));
+      } else if (command[0] == 8) {
+        live.node_name.assign(command.begin() + 1, command.end()); io.incoming.push_back({0});
+      } else if (command[0] == 11) {
+        live.frequency_khz = static_cast<uint32_t>(command[1]) |
+            (static_cast<uint32_t>(command[2]) << 8) | (static_cast<uint32_t>(command[3]) << 16) |
+            (static_cast<uint32_t>(command[4]) << 24);
+        live.bandwidth_hz = static_cast<uint32_t>(command[5]) |
+            (static_cast<uint32_t>(command[6]) << 8) | (static_cast<uint32_t>(command[7]) << 16) |
+            (static_cast<uint32_t>(command[8]) << 24);
+        live.spreading_factor = command[9]; live.coding_rate = command[10]; io.incoming.push_back({0});
+      } else if (command[0] == 61) {
+        live.path_hash_mode = command[2]; io.incoming.push_back({0});
+      } else if (command[0] == 63) {
+        live.flood_scope_name.clear(); live.flood_scope_key.clear(); io.incoming.push_back({0});
+      } else assert(false && "unexpected radio-setup Companion command");
+    };
+    RadioSetupSettings decoded;
+    assert(app.readRadioSetup(decoded, error));
+    assert(decoded.node_name == "OldNode" && decoded.frequency_khz == 915000 &&
+        decoded.bandwidth_hz == 125000 && decoded.spreading_factor == 7 &&
+        decoded.coding_rate == 5 && decoded.path_hash_mode == 1 &&
+        decoded.flood_scope_name == "#Old" && decoded.flood_scope_key == std::vector<uint8_t>(16, 0x33));
+    assert(io.outgoing.size() == 3 && io.outgoing[1] == std::vector<uint8_t>({22, 14}) &&
+           io.outgoing[2] == std::vector<uint8_t>({64}));
+    assert(app.setAdvertName("NewNode", error));
+    assert(io.outgoing.back() == std::vector<uint8_t>({8, 'N','e','w','N','o','d','e'}));
+    assert(app.setRadioParams(916575, 62500, 7, 7, error));
+    std::vector<uint8_t> expected_radio{11}; u32(expected_radio, 916575); u32(expected_radio, 62500);
+    expected_radio.insert(expected_radio.end(), {7, 7});
+    assert(io.outgoing.back() == expected_radio);
+    assert(app.setPathHashMode(2, error) && io.outgoing.back() == std::vector<uint8_t>({61, 0, 2}));
+    std::vector<uint8_t> scope_key(16, 0xa5);
+    assert(app.setDefaultFloodScope("#Mesh", scope_key, error));
+    std::vector<uint8_t> expected_scope(48, 0); expected_scope[0] = 63;
+    const std::string scope_name = "#Mesh";
+    std::copy(scope_name.begin(), scope_name.end(), expected_scope.begin() + 1);
+    std::copy(scope_key.begin(), scope_key.end(), expected_scope.begin() + 32);
+    assert(io.outgoing.back() == expected_scope);
+    assert(app.setDefaultFloodScope("", {}, error) && io.outgoing.back() == std::vector<uint8_t>({63}));
+    const size_t sent_count = io.outgoing.size();
+    assert(!app.setPathHashMode(3, error) && io.outgoing.size() == sent_count);
+  }
+
   // Official zero-hop repeater discovery command and CONTROL_DATA event.
   {
     FakeTransport io;
@@ -273,6 +348,20 @@ int main() {
            reply.path_len == 2 && reply.public_key_prefix == std::vector<uint8_t>({1,2,3,4,5,6,7,8}));
     pushed.resize(17);
     assert(!CompanionTools::decodeRepeaterDiscoveryReply(pushed, tag, reply));
+
+    io.incoming.push_back({0});
+    uint32_t full_tag = 0;
+    assert(app.sendRepeaterDiscoveryRequest(full_tag, error, 2500, true));
+    assert(io.outgoing.back().size() == 7 && io.outgoing.back()[0] == 55 &&
+           io.outgoing.back()[1] == 0x80 && io.outgoing.back()[2] == 0x04);
+    std::vector<uint8_t> full_push{0x8e, 0, static_cast<uint8_t>(-71), 0,
+                                   0x92, static_cast<uint8_t>(-8)};
+    for (int i = 0; i < 4; ++i) full_push.push_back(static_cast<uint8_t>(full_tag >> (i * 8)));
+    const std::vector<uint8_t> full_key(32, 0x73);
+    full_push.insert(full_push.end(), full_key.begin(), full_key.end());
+    assert(CompanionTools::decodeRepeaterDiscoveryReply(full_push, full_tag, reply));
+    assert(reply.public_key == full_key && reply.public_key_prefix ==
+           std::vector<uint8_t>(full_key.begin(), full_key.begin() + 8));
   }
 
   // Repeater Status uses the existing CMD_SEND_STATUS_REQ command and the
@@ -629,6 +718,78 @@ int main() {
     failed_io.incoming.push_back({1, 3});
     assert(!failed.beginNeighboursRequest(key, 0, sent_result, error));
     assert(error == "Companion error code 3");
+  }
+
+  // Radio setup queries allowed Flood regions with the official anonymous
+  // request command and a complete 32-byte repeater key.
+  {
+    FakeTransport io; CompanionTools app(io); std::string error;
+    const std::vector<uint8_t> key(32, 0x6d);
+    constexpr uint32_t tag = 0x1234abcd;
+    io.on_send = [&](const std::vector<uint8_t>& command) {
+      assert(command.size() == 35 && command[0] == 57);
+      assert(std::equal(key.begin(), key.end(), command.begin() + 1));
+      assert(command[33] == 0x01 && command[34] == 0x00);
+      io.incoming.push_back(sent(tag, 7000));
+    };
+    uint32_t actual_tag = 0, timeout_ms = 0;
+    assert(app.sendAnonymousRegionsRequest(key, actual_tag, timeout_ms, error));
+    assert(actual_tag == tag && timeout_ms == 7000);
+    assert(io.outgoing.size() == 1);
+
+    AnonymousRegionsReply regions;
+    std::vector<uint8_t> response{0x8c, 0};
+    for (int i = 0; i < 4; ++i) response.push_back(static_cast<uint8_t>(tag >> (8 * i)));
+    response.insert(response.end(), {0xe8, 0x03, 0, 0}); // responder time
+    const std::string names = "Region One, #Region Two ";
+    response.insert(response.end(), names.begin(), names.end());
+    assert(CompanionTools::decodeAnonymousRegionsReply(response, tag, regions, error));
+    assert(regions.responder_time == 1000);
+    assert(regions.names == std::vector<std::string>({"Region One", "#Region Two"}));
+
+    std::vector<uint8_t> short_reply{0x8c, 0};
+    for (int i = 0; i < 4; ++i) short_reply.push_back(static_cast<uint8_t>(tag >> (8 * i)));
+    short_reply.insert(short_reply.end(), {0xe8, 0x03, 0}); // matching tag, one byte short of header
+    assert(!CompanionTools::decodeAnonymousRegionsReply(short_reply, tag, regions, error));
+    assert(error == "anonymous_regions_reject frame_length=9 reason=short_header");
+
+    // Captured matching 0x8c response from Cardputer Zero. The final three
+    // zero bytes are AES block padding exposed by Companion's decrypt path.
+    const std::vector<uint8_t> captured_padded_reply{
+        0x8c, 0x00, 0x96, 0x19, 0x19, 0x6b, 0xff, 0x0d, 0x1c, 0x6b,
+        0x70, 0x6c, 0x2c, 0x70, 0x6c, 0x2d, 0x70, 0x6f, 0x64, 0x6c,
+        0x61, 0x73, 0x69, 0x65, 0x2c, 0x70, 0x6c, 0x2d, 0x62, 0x69,
+        0x61, 0x00, 0x00, 0x00};
+    assert(CompanionTools::decodeAnonymousRegionsReply(captured_padded_reply,
+                                                       0x6b191996, regions, error));
+    assert(regions.responder_time == 0x6b1c0dff);
+    assert(regions.names == std::vector<std::string>({"pl", "pl-podlasie", "pl-bia"}));
+
+    std::vector<uint8_t> trailing_nul = response;
+    trailing_nul.push_back(0);
+    assert(CompanionTools::decodeAnonymousRegionsReply(trailing_nul, tag, regions, error));
+    assert(regions.names == std::vector<std::string>({"Region One", "#Region Two"}));
+
+    std::vector<uint8_t> embedded_nul{0x8c, 0};
+    for (int i = 0; i < 4; ++i) embedded_nul.push_back(static_cast<uint8_t>(tag >> (8 * i)));
+    embedded_nul.insert(embedded_nul.end(), {0xe8, 0x03, 0, 0});
+    const std::string bad_name("Scope\0Hidden", 12);
+    embedded_nul.insert(embedded_nul.end(), bad_name.begin(), bad_name.end());
+    assert(!CompanionTools::decodeAnonymousRegionsReply(embedded_nul, tag, regions, error));
+    assert(error == "anonymous_regions_reject frame_length=" +
+        std::to_string(embedded_nul.size()) + " reason=embedded_nul nul_offset=15");
+
+    std::vector<uint8_t> empty_reply{0x8c, 0};
+    for (int i = 0; i < 4; ++i) empty_reply.push_back(static_cast<uint8_t>(tag >> (8 * i)));
+    empty_reply.insert(empty_reply.end(), {0, 0, 0, 0});
+    assert(CompanionTools::decodeAnonymousRegionsReply(empty_reply, tag, regions, error));
+    assert(regions.names.empty());
+    assert(!CompanionTools::decodeAnonymousRegionsReply(response, tag + 1, regions, error));
+    assert(error == "anonymous_regions_reject frame_length=" +
+        std::to_string(response.size()) + " reason=request_tag_mismatch");
+    assert(!app.sendAnonymousRegionsRequest(std::vector<uint8_t>(31, 0), actual_tag,
+                                            timeout_ms, error));
+    assert(io.outgoing.size() == 1);
   }
   return 0;
 }

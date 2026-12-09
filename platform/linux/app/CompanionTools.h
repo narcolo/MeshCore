@@ -131,6 +131,12 @@ struct RepeaterDiscoveryReply {
   int8_t rssi_dbm = 0;
   uint8_t path_len = 0;
   std::vector<uint8_t> public_key_prefix;
+  std::vector<uint8_t> public_key;
+};
+
+struct AnonymousRegionsReply {
+  uint32_t responder_time = 0;
+  std::vector<std::string> names;
 };
 
 struct NeighboursRequestResult {
@@ -151,6 +157,17 @@ struct GnssStatus {
   std::string error;
 };
 
+struct RadioSetupSettings {
+  std::string node_name;
+  uint32_t frequency_khz = 0;
+  uint32_t bandwidth_hz = 0;
+  uint8_t spreading_factor = 0;
+  uint8_t coding_rate = 0;
+  uint8_t path_hash_mode = 0; // 0/1/2 mean 1/2/3-byte hashes
+  std::string flood_scope_name;
+  std::vector<uint8_t> flood_scope_key;
+};
+
 // Shared Linux app/runtime boundary. It speaks the official Companion
 // command frames; protocol behavior remains in the running firmware.
 class CompanionTools {
@@ -159,6 +176,19 @@ class CompanionTools {
 
   bool initialize(std::vector<uint8_t>& self_info, std::vector<uint8_t>& device_info,
                   std::string& error, int timeout_ms = 5000);
+  bool readRadioSetup(RadioSetupSettings& settings, std::string& error,
+                      int timeout_ms = 2500);
+  bool setAdvertName(const std::string& name, std::string& error,
+                     int timeout_ms = 2500);
+  bool setRadioParams(uint32_t frequency_khz, uint32_t bandwidth_hz,
+                      uint8_t spreading_factor, uint8_t coding_rate,
+                      std::string& error, int timeout_ms = 2500);
+  bool setPathHashMode(uint8_t mode, std::string& error, int timeout_ms = 2500);
+  bool setDefaultFloodScope(const std::string& name, const std::vector<uint8_t>& key,
+                            std::string& error, int timeout_ms = 2500);
+  bool sendRepeaterCliCommand(const std::vector<uint8_t>& public_key,
+                              const std::string& command, std::string& error,
+                              int timeout_ms = 2500);
   bool getContacts(std::vector<Contact>& contacts, std::string& error,
                    int timeout_ms = 5000);
   bool getChannels(uint8_t channel_slots, std::vector<Channel>& channels,
@@ -202,12 +232,20 @@ class CompanionTools {
                               NeighboursRequestResult& result, std::string& error,
                               int timeout_ms = 2500);
   bool sendRepeaterDiscoveryRequest(uint32_t& tag, std::string& error,
-                                    int timeout_ms = 2500);
+                                    int timeout_ms = 2500,
+                                    bool include_full_public_key = false);
   static bool decodeRepeaterDiscoveryReply(const std::vector<uint8_t>& frame,
                                            uint32_t expected_tag,
                                            RepeaterDiscoveryReply& reply);
   static bool decodeRepeaterNeighbours(const std::vector<uint8_t>& frame,
                                        RepeaterNeighboursPage& page, std::string& error);
+  bool sendAnonymousRegionsRequest(const std::vector<uint8_t>& public_key,
+                                   uint32_t& tag, uint32_t& estimated_timeout_ms,
+                                   std::string& error, int timeout_ms = 2500);
+  static bool decodeAnonymousRegionsReply(const std::vector<uint8_t>& frame,
+                                          uint32_t expected_tag,
+                                          AnonymousRegionsReply& reply,
+                                          std::string& error);
   bool getAdvertPath(const std::vector<uint8_t>& public_key, std::vector<uint8_t>& response,
                      std::string& error, int timeout_ms = 5000);
   // Read-only CMD_GET_ADVERT_PATH lookup. The reply is the latest in-memory

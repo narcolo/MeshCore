@@ -20,14 +20,19 @@ callsign, private key, IP address or real conversation.
 |---|---|---|
 | ![Channels screen](docs/screenshots/release/channels-320x170.png) | ![Conversation screen](docs/screenshots/release/conversation-320x170.png) | ![Setup screen](docs/screenshots/release/setup-320x170.png) |
 
+Updated .7 review captures include the reorganized Setup menu and manual radio
+editor in English and Polish: [`docs/screenshots/store-v0.7/`](docs/screenshots/store-v0.7/).
+
 ## Release
 
-Release candidate **`v1.19.0-cardputer-zero.6`** is based on official MeshCore Companion
-**v1.19.0**, upstream tag
+The **`v1.19.0-cardputer-zero.7`** release is based on official MeshCore
+Companion **v1.19.0**, upstream tag
 [`companion-v1.19.0`](https://github.com/meshcore-dev/MeshCore/tree/companion-v1.19.0),
 commit [`a2921870ce519bc05db29e1a8aa6d717ba19624c`](https://github.com/meshcore-dev/MeshCore/commit/a2921870ce519bc05db29e1a8aa6d717ba19624c).
-The release line consists of this upstream base plus one Cardputer Zero
-integration commit; it does not carry the private development history.
+The public release line consists of this upstream base plus Cardputer Zero
+integration commits; it does not carry the private development history. The
+Full package is available through the Cardputer Zero App Store and as an ARM64
+`.deb` attached to the GitHub release.
 
 ### Included features
 
@@ -51,6 +56,26 @@ Channel send acceptance means that the local Companion accepted the command;
 it does not prove radio delivery. A direct message is marked Delivered only
 when its matching protocol acknowledgement is received.
 
+### New in .7
+
+- **Setup → Radio setup** opens **Wizard**, **Manual setup**, or **Network
+  (path, scope)**. The wizard reviews all proposed values before Apply. Manual
+  setup edits the current frequency, bandwidth, spreading factor (SF), or
+  coding rate (CR) without starting the wizard. Network edits path-hash length
+  and Flood scope separately.
+- The wizard can discover Flood scopes from reachable repeaters or accept a
+  scope entered manually. Discovered repeaters are not added to Contacts.
+- **Tools → GPS** groups **Share my position** and **GNSS Status**. Flood and
+  Zero-hop Advert actions can each include a one-time current GPS fix after
+  explicit confirmation. Position sharing is opt-in and does not change the
+  saved Advert location policy.
+- Setup groups service controls under **Companion**. The first row toggles
+  **Start now** / **Stop now**; the second controls **Start on boot**.
+- About reports Companion `1.19.0`, CardputerZero release `.7`, and GUI `0.2.0`
+  separately. GUI versioning rules are documented in
+  [`docs/GUI_VERSIONING.md`](docs/GUI_VERSIONING.md); the feature list is in
+  [`docs/CHANGELOG_GUI.md`](docs/CHANGELOG_GUI.md).
+
 ## License
 
 MeshCore for M5 CardputerZero is licensed under the MIT License. Bundled
@@ -65,67 +90,101 @@ This Linux port of MeshCore was developed with substantial AI assistance and
 tested on physical M5 CardputerZero hardware. If you find a bug, have a question,
 or want to suggest an improvement, please [open a GitHub issue](https://github.com/narcolo/meshcore-cardputer-zero/issues). For bug reports, include the version shown in Setup → About and the steps to reproduce the problem.
 
-## Install from GitHub Releases
+## Install and update
 
-Download the **Full ARM64** package from the
-[MeshCore for M5 CardputerZero v1.19.0-cardputer-zero.6 release](https://github.com/narcolo/meshcore-cardputer-zero/releases/tag/v1.19.0-cardputer-zero.6):
+### Cardputer Zero App Store — recommended
 
-`meshcore-companion_1.19.0.cardputer.zero.6_arm64.deb`
+Open **App Store**, find **MeshCore for M5 CardputerZero**, and choose
+**Install** on a fresh device or **Update** on an existing installation. The
+Full package installs the GUI and Companion together. On a fresh install, it
+starts Companion immediately and enables it at boot. On an update, the
+installer preserves whether Companion was running and whether it was enabled
+at boot. It also preserves the existing node identity, radio settings,
+channels, contacts, and saved GUI history. In either case, open **MeshCore**
+from **AppLaunch** to use the GUI; enabling Companion at boot does not launch
+the GUI.
 
-Save it in `~/Downloads`. On M5 CardputerZero, run this command in Terminal:
+### Manual .deb installation
+
+Download the Full ARM64 package from the
+[`v1.19.0-cardputer-zero.7` GitHub release](https://github.com/narcolo/meshcore-cardputer-zero/releases/tag/v1.19.0-cardputer-zero.7):
+
+`meshcore-companion_1.19.0.cardputer.zero.7_arm64.deb`
+
+Save it in `~/Downloads` and install it on the Cardputer Zero:
 
 ```sh
-sudo apt install "$HOME/Downloads/meshcore-companion_1.19.0.cardputer.zero.6_arm64.deb"
+sudo apt install "$HOME/Downloads/meshcore-companion_1.19.0.cardputer.zero.7_arm64.deb"
 ```
 
-The Full package installs the ARM64 Companion, configures and starts its
-per-user system instance of a systemd template service, and installs the LVGL app and MeshCore icon in AppLaunch.
-After the installer finishes, open **MeshCore** from **AppLaunch**. A SHA-256
-checksum file is attached to the GitHub release beside the `.deb`.
+After installation, open **MeshCore** from **AppLaunch**. The release includes
+a `.sha256` checksum file beside the package.
+
+The package installs `meshcore-companion@<login>.service` as a
+systemd system service, running Companion under the selected non-root desktop
+account. On a fresh install it starts the service immediately and enables it
+at boot. On upgrade it preserves the previous running and boot-enabled state.
+The GUI is a separate AppLaunch application and is not started automatically.
 
 ## First-time radio setup
 
 Power the M5 CardputerZero off before fitting the CAP LoRa-1262; it is not
 hot-swappable. Secure the module and attach its LoRa antenna before powering
-the device. The Full package starts the Companion service automatically. Its
-BLE and TCP interfaces share the same Companion identity and radio.
+the device. On a fresh install, the Full package starts Companion immediately
+and enables it at boot. Its BLE and TCP interfaces share the same Companion
+identity and radio.
 
-Use the official MeshCore mobile app over Bluetooth to set the radio's LoRa
-parameters:
+The recommended first-time path is the on-device **Setup → Radio setup →
+Wizard**. It configures the radio without requiring a phone:
 
-1. Enable Bluetooth on the phone and open the MeshCore app.
-2. Tap **Connect** in the top-right corner and select the device named
-   `MeshCore-<node name>`.
-3. After it connects and syncs, tap the settings gear. In **Settings**, scroll
-   to **Radio Settings** and tap **Choose Preset**.
-4. Select the preset used by your local MeshCore network. If the network uses
-   custom parameters, choose **Custom** and enter its frequency, bandwidth,
-   spreading factor, and coding rate. Choose parameters that comply with local
-   radio rules. All nodes that need to communicate must use matching radio
-   parameters.
-5. Tap the checkmark in the top-right corner to save. In the app, open
-   **Channels**, add or join the channel(s) used by your local network if
-   needed, select one, and verify reception of a message from another node.
+1. Open **Setup → Radio setup → Wizard**. Enter the node name shown to other
+   mesh users.
+2. Select the preset used by the local network. If none matches, choose
+   **Customize** and enter its frequency, bandwidth, SF, and CR. All nodes
+   that should communicate must use compatible radio settings and comply with
+   local radio rules.
+3. Choose the path-hash length. The wizard uses a preset's suggested value
+   when provided.
+4. Choose **Discover from repeaters** to ask reachable repeaters for Flood scopes,
+   **Enter manually** if the network operator gave you a scope, or **No scope**
+   when the network does not use one.
+5. Review the node name, radio settings, path hash, and Flood scope. Settings
+   are saved only after you select **Apply**.
 
-The menu labels above follow the [official MeshCore Quick Start Guide](https://files.liamcottle.net/MeshCore/Documentation/MeshCore_Quick_Start_Guide.pdf). The
-exact mobile-app build used during earlier Cardputer hardware checks was not
-recorded, so these labels need a final check against the app version used for
-the release test.
+For an existing installation, open **Setup → Radio setup → Manual setup** to
+change one current radio value without running the wizard. Select **Frequency**,
+**Bandwidth**, **SF**, or **CR** with F/X or the arrow keys. Enter edits the
+frequency or opens the supported-value picker. Tab completes the draft; choose
+**Apply** on the confirmation screen. Other radio values are retained and the
+Companion read-back verifies the applied settings. Choose **Setup → Radio
+setup → Network (path, scope)** to change path-hash length or Flood scope alone.
 
-Radio preset and region/flood scope are separate settings. Only set a scope if
-the local network uses one; ask its operator which scope applies. In official
-MeshCore mobile app versions that include the setting (added in app v1.43.0),
-the companion default scope is under **Settings → Experimental Settings**;
-see the [official default-scope note](https://blog.meshcore.io/2026/04/17/default-scope).
-A channel can also have its own scope, separate from the companion default.
-Configure a per-channel scope only when the network operator specifies it.
-The M5 CardputerZero GUI does not configure LoRa radio parameters or
-region/flood scopes.
+Preset and Flood scope are separate settings. Ask the local network operator
+which parameters and scope to use. BLE setup is an alternative: connect to
+Cardputer Zero with the official MeshCore mobile app, select the local
+network's radio preset or enter its LoRa settings, save them, and verify
+reception. Mobile-app menu labels vary by version. A channel can also have its
+own scope, separate from the Companion's default Flood scope.
+
+For the complete English and Polish menu paths, see the
+[first-time setup guide](docs/CARDPUTER_ZERO_FIRST_TIME_SETUP.md).
+
+## GPS and one-time location sharing
+
+The saved receiver preference is under **Setup → GPS receiver** (Polish:
+**Ustawienia → Odbiornik GPS**). Open **Tools → GPS → GNSS Status** to inspect
+receiver state, satellites, coordinates, and fix age. **Tools → GPS → Share my
+position** selects a channel or Chat contact and sends one position message
+only after confirmation. Flood and Zero-hop Advert entries separately offer
+**Without coordinates** or **With coordinates**. If GPS was Off, temporary
+acquisition is stopped when the operation ends without changing the saved
+preference. Opening these screens does not send coordinates.
 
 The package does not install or change Linux kernel drivers, BlueZ, or device
-permissions. Its systemd unit runs as the selected non-root desktop login,
-which must have access to the image's SPI, I2C and GPIO device nodes. The
-Bluetooth service and adapter must be available for BLE connections.
+permissions. Companion runs as a systemd **system service** named
+`meshcore-companion@<login>.service`, under the selected non-root desktop
+account. That account must have access to the image's SPI, I2C and GPIO device
+nodes. The Bluetooth service and adapter must be available for BLE connections.
 
 The TCP listener defaults to loopback at `127.0.0.1:5000`. TCP has no
 network-layer authentication. LAN access is an explicit opt-in: configure
@@ -135,19 +194,20 @@ not forward port 5000 to the Internet.
 
 ## Upgrading
 
-Download the newer Full ARM64 `.deb` and run the same `sudo apt install`
-command shown above with its filename. The package updates both Companion and
-the GUI software. It makes a checksum-verified backup before upgrading and
-preserves the existing node identity, radio settings, channels, contacts, and
-saved GUI channel and direct-message history. The system service keeps its previous running and boot-start state. Existing
-user-service installations are stopped and retired after the system service is
-confirmed running. Open **MeshCore** from AppLaunch
-after the package upgrade.
+Download the newer Full ARM64 `.deb` and run the matching `sudo apt install`
+command above. For `.7`, this updates both Companion and the GUI. Before
+upgrading it makes a checksum-verified backup and preserves the existing node
+identity, radio settings, channels, contacts, and saved GUI channel and
+direct-message history. The installer preserves whether Companion was running
+and whether it was enabled at boot. Existing user-service installations are
+stopped and retired after the system service is confirmed running. Open
+**MeshCore** from **AppLaunch** after the package upgrade; the service's boot
+setting does not launch the GUI.
 
 On a fresh install, there is no existing identity or history to preserve: the
 Companion initializes its node data on first start and provides the built-in
-Public channel. Configure the radio with the mobile-app steps above and add or
-join the channels used by your local network.
+Public channel. Configure the radio with the on-device wizard above and add or
+join the channels used by your local network. BLE setup is an alternative.
 
 ### Companion-only installation
 
@@ -166,12 +226,12 @@ C/C++ toolchain, `pkg-config`, `readelf` (from `binutils`), `tar`, `gzip`, and
 (AArch64, glibc 2.41). These are host build prerequisites; the sysroot and Zig
 binary are supplied by the builder and are not bundled in this repository.
 
-Clone the project repository and check out the release source:
+Clone the project repository and check out the `.7` release tag:
 
 ```sh
 git clone https://github.com/narcolo/meshcore-cardputer-zero.git meshcore-cardputer-zero
 cd meshcore-cardputer-zero
-git checkout v1.19.0-cardputer-zero.2
+git checkout v1.19.0-cardputer-zero.7
 ```
 
 Run the host SimRadio and LVGL tests:
@@ -204,7 +264,7 @@ cmake -S . -B build-release-arm64 \
   -DMESHCORE_LINUX_TCP=ON \
   -DMESHCORE_LINUX_MESSAGE_CHIME=ON \
   -DMESHCORE_LINUX_LVGL=ON \
-  -DMESHCORE_APP_VERSION=v1.19.0-cardputer-zero.6
+  -DMESHCORE_APP_VERSION=v1.19.0-cardputer-zero.7
 cmake --build build-release-arm64 -j4 \
   --target meshcore-native-linux-companion-real-radio meshcore-linux-lvgl-app
 ```
@@ -215,11 +275,11 @@ Full archive and build the Debian package with:
 ```sh
 mkdir -p release-assets
 packaging/cardputer-zero/package-release.sh \
-  v1.19.0-cardputer-zero.6 \
+  v1.19.0-cardputer-zero.7 \
   build-release-arm64/meshcore-native-linux-companion-real-radio \
   build-release-arm64/meshcore-linux-lvgl-app release-assets
 packaging/cardputer-zero-deb/build-full-deb.sh \
-  release-assets/meshcore-v1.19.0-cardputer-zero.6-full-linux-aarch64.tar.gz \
+  release-assets/meshcore-v1.19.0-cardputer-zero.7-full-linux-aarch64.tar.gz \
   release-assets
 ```
 
@@ -228,21 +288,26 @@ builder checks that both executables are AArch64. Generate the release
 checksum with:
 
 ```sh
-sha256sum release-assets/meshcore-companion_1.19.0.cardputer.zero.6_arm64.deb \
-  > release-assets/meshcore-companion_1.19.0.cardputer.zero.6_arm64.deb.sha256
+sha256sum release-assets/meshcore-companion_1.19.0.cardputer.zero.7_arm64.deb \
+  > release-assets/meshcore-companion_1.19.0.cardputer.zero.7_arm64.deb.sha256
 ```
 
 Run the disposable Full-package fresh-install and upgrade checks with:
 
 ```sh
 bash tests/test_cardputer_zero_deb_package.sh \
-  release-assets/meshcore-v1.19.0-cardputer-zero.6-full-linux-aarch64.tar.gz
+  release-assets/meshcore-v1.19.0-cardputer-zero.7-full-linux-aarch64.tar.gz
 ```
 
 The archive and Debian package are generated from the checked-out source and
 the two ARM64 binaries. For a published release, attach the `.deb` and its
 `.sha256` file to the matching GitHub Release. Release assets are not
 committed to Git.
+
+The CardputerZero GUI version is maintained separately in
+`platform/linux/app/gui-version` and embedded in About by CMake. For this
+release it is `0.2.0`; Debian and upstream versions remain independent. See
+[`docs/GUI_VERSIONING.md`](docs/GUI_VERSIONING.md).
 
 ## Updating to a newer upstream release
 
@@ -275,20 +340,13 @@ See [the upgrade workflow](docs/UPSTREAM_UPGRADE_WORKFLOW.md) for all script
 inputs, outputs and resume details. Do not tag or publish before the hardware
 acceptance checks pass.
 
-## Release verification status
+## Release verification
 
-This `.6` AppStore candidate contains the verified GUI history paging and
-Linux Companion contact-capacity changes, plus recognition and control of the
-package's `meshcore-companion@<login>.service` system unit. The package source,
-unit, installer scripts, and AppLaunch files are all tracked so the `.deb` can
-be rebuilt from a clean checkout.
-
-The candidate is not yet a published or hardware-accepted release. Before
-submission, verify fresh install and reboot on stock Cardputer Zero, AppLaunch
-startup, one active Companion process, BLE pairing, incoming LoRa reception
-and chime with the GUI closed, upgrade from `.5` with data preservation, and
-Start/Stop and Autostart controls under stock permissions. The Android BLE
-sync test with 1,002 synthetic contacts remains a separate pending check.
+The release source tracks the Companion service unit, installer scripts,
+AppLaunch entry, and build/package commands so the ARM64 `.deb` can be
+reproduced from a clean checkout. The App Store package and the GitHub `.deb`
+are built from the same release source and carry the same Companion and GUI
+versions.
 
 ## Licenses and upstream
 

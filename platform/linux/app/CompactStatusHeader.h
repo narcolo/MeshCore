@@ -29,6 +29,7 @@ class CompactStatusHeader {
   bool companionReady() const { return companion_ready_; }
   void pollDeviceStatus(bool companion_ready);
   void setSnapshotForTest(const CompactStatusSnapshot& snapshot);
+  const std::string& pageTitleForTest() const { return title_text_; }
 
   static CompactStatusSnapshot readSnapshot(const std::string& battery_directory,
                                             bool companion_ready);
