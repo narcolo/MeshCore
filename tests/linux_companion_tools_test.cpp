@@ -708,6 +708,46 @@ int main() {
     assert(page.entries[0].seconds_since_heard == 0 && page.entries[0].snr_quarters == -5);
     assert(page.entries[1].seconds_since_heard == 300 && page.entries[1].snr_quarters == 7);
 
+    // The repeater's AES plaintext is tag(4) + totals(4) + 11-byte records.
+    // Nine records leave five zero alignment bytes after the Companion's 0x8c
+    // wrapper; eight records end exactly on the AES block boundary.
+    auto make_neighbours_response = [](uint16_t count, size_t padding) {
+      std::vector<uint8_t> frame{0x8c, 0, 0x34, 0x12, 0, 0,
+                                 static_cast<uint8_t>(count), 0,
+                                 static_cast<uint8_t>(count), 0};
+      for (uint16_t i = 0; i < count; ++i) {
+        frame.insert(frame.end(), {static_cast<uint8_t>(i), 0, 0x20, 0, 0, 0});
+        const uint32_t heard = i == 0 ? 0 : static_cast<uint32_t>(i * 256);
+        for (int byte = 0; byte < 4; ++byte)
+          frame.push_back(static_cast<uint8_t>(heard >> (byte * 8)));
+        frame.push_back(static_cast<uint8_t>(i == 0 ? 0 : -5));
+      }
+      frame.insert(frame.end(), padding, 0);
+      return frame;
+    };
+    auto nine_entries = make_neighbours_response(9, 5);
+    assert(CompanionTools::decodeRepeaterNeighbours(nine_entries, page, error));
+    assert(page.entries.size() == 9 && page.total_count == 9);
+    assert(page.entries[0].identifier == std::vector<uint8_t>({0, 0, 0x20, 0, 0, 0}));
+    assert(page.entries[0].seconds_since_heard == 0 && page.entries[0].snr_quarters == 0);
+    assert(page.entries[8].seconds_since_heard == 2048 && page.entries[8].snr_quarters == -5);
+
+    auto eight_entries = make_neighbours_response(8, 0);
+    assert(CompanionTools::decodeRepeaterNeighbours(eight_entries, page, error));
+    assert(page.entries.size() == 8 && page.total_count == 8);
+
+    auto reject_neighbours_response = [&](std::vector<uint8_t> malformed) {
+      assert(!CompanionTools::decodeRepeaterNeighbours(malformed, page, error));
+    };
+    reject_neighbours_response(make_neighbours_response(9, 4)); // truncated alignment
+    reject_neighbours_response(make_neighbours_response(9, 6)); // excessive alignment
+    auto nonzero_padding = make_neighbours_response(9, 5);
+    nonzero_padding.back() = 1;
+    reject_neighbours_response(std::move(nonzero_padding));
+    auto truncated_record = make_neighbours_response(9, 0);
+    truncated_record.pop_back();
+    reject_neighbours_response(std::move(truncated_record));
+
     std::vector<uint8_t> empty{0x8c, 0, 1, 0, 0, 0, 0, 0, 0, 0};
     assert(CompanionTools::decodeRepeaterNeighbours(empty, page, error));
     assert(page.total_count == 0 && page.entries.empty());

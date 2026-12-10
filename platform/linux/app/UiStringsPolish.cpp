@@ -145,6 +145,7 @@ const UiTextDictionary& polishUiDictionary()
     {"route.last_advert_hops", "Ostatnia trasa Advert / {count} przesk."},
     {"route.querying", "Odczyt zapisanej trasy Advert..."},
     {"status.waiting_repeater", "Oczekiwanie na przemiennik..."},
+    {"status.login_first", "Najpierw zaloguj się"},
     {"status.connection_not_ready", "Companion niedostępny"},
     {"status.connection_error", "Companion: {detail}"},
     {"status.no_response", "Brak odpowiedzi przemiennika"},

@@ -18,6 +18,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -60,6 +61,10 @@ struct SharePositionDestination {
   std::string public_key;
   std::string name;
 };
+
+// Render the built-in Public channel without a hashtag and preserve all other
+// channel/contact names as stored.
+std::string sharePositionDestinationLabel(const SharePositionDestination& destination);
 
 struct RadioScopeChoice {
   std::string name;
@@ -550,7 +555,7 @@ class CompanionUi {
   std::string login_custom_password_;
   enum class RepeaterLoginState { Options, Waiting, Success, UnexpectedResponse, Timeout, CommandError,
                                   ResetConfirm, ResetDone };
-  enum class RepeaterStatusState { Idle, Waiting, Ready, Timeout, CommandError, InvalidResponse };
+  enum class RepeaterStatusState { Idle, LoginRequired, Waiting, Ready, Timeout, CommandError, InvalidResponse };
   RepeaterStatusState repeater_status_state_ = RepeaterStatusState::Idle;
   RepeaterStatus repeater_status_data_;
   std::string repeater_status_message_;
@@ -562,7 +567,7 @@ class CompanionUi {
   int32_t repeater_status_scroll_y_ = 0;
   bool repeater_status_has_data_ = false;
   bool repeater_status_stale_ = false;
-  enum class RepeaterNeighboursState { Idle, Waiting, Ready, Empty, Timeout, CommandError, InvalidResponse };
+  enum class RepeaterNeighboursState { Idle, LoginRequired, Waiting, Ready, Empty, Timeout, CommandError, InvalidResponse };
   RepeaterNeighboursState repeater_neighbours_state_ = RepeaterNeighboursState::Idle;
   std::vector<RepeaterNeighbour> repeater_neighbours_;
   uint16_t repeater_neighbour_total_ = 0;
@@ -577,6 +582,7 @@ class CompanionUi {
   bool repeater_neighbours_has_data_ = false;
   bool repeater_neighbours_stale_ = false;
   bool repeater_neighbours_has_more_ = false;
+  std::set<std::string> logged_in_repeater_keys_;
   RepeaterLoginState repeater_login_state_ = RepeaterLoginState::Options;
   RepeaterPasswordChoice login_choice_ = RepeaterPasswordChoice::Empty;
   SavedRepeaterLogin saved_repeater_login_;

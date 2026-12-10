@@ -29,3 +29,8 @@ For the `.7` review candidate:
 
 The `.7` GUI version adds user-facing radio configuration and location tools
 since `.6`, so it advances from `0.1.0` to `0.2.0`.
+
+The follow-up `gui-v0.2.1` development branch contains GUI fixes only. It does
+not change the `.7` package metadata or redefine the version recorded for the
+`.7` release candidate. Any package release containing these fixes must use
+GUI `0.2.1` consistently in its GUI build and About screen.

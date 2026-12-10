@@ -259,6 +259,14 @@ int main(int argc, char** argv) {
   std::filesystem::create_directories(out);
   assert(createSimulatorDisplay());
 
+  // Share-position labels distinguish the built-in Public channel from
+  // hashtag channels and preserve ordinary/private channel names verbatim.
+  assert(sharePositionDestinationLabel({true, 0, {}, "#Public"}) == "Public");
+  assert(sharePositionDestinationLabel({true, 0, {}, "Public"}) == "Public");
+  assert(sharePositionDestinationLabel({true, 1, {}, "#bot"}) == "#bot");
+  assert(sharePositionDestinationLabel({true, 2, {}, "Private mesh"}) == "Private mesh");
+  assert(sharePositionDestinationLabel({false, 0, {}, "#Contact"}) == "#Contact");
+
   // The composition caret is a root-level overlay. Redrawing the editor and
   // leaving it must not accumulate old caret objects as green marks on later
   // screens.
@@ -2202,7 +2210,9 @@ int main(int argc, char** argv) {
       std::filesystem::remove_all(state);
       FakeTransport io;
       CompanionTools tools(io);
-      CompanionUi ui(tools, {{0, "Public", std::vector<uint8_t>(16, 0x61)}},
+      // The pinned Companion may return the built-in channel name as #Public;
+      // the share destination UI should still present it as Public.
+      CompanionUi ui(tools, {{0, "#Public", std::vector<uint8_t>(16, 0x61)}},
                      state, std::vector<uint8_t>(32, 0x62));
       ui.setContacts({peer});
       ui.setLocalNodeName("Cardputer Zero");
@@ -4806,9 +4816,9 @@ int main(int argc, char** argv) {
     assert(ui.screen() == UiScreen::ContactActions);
   }
 
-  // Guest login can open the read-only status screen. It sends one status
-  // request, decodes the matching push, scrolls through the final row, and
-  // distinguishes a remote timeout from local Companion rejection.
+  // Repeater Status clears each request's snapshot, never shows a previous
+  // repeater's fields when login is required, and ignores late replies after
+  // selection/session changes.
   {
     FakeTransport io;
     uint32_t status_timeout_ms = 5000;
@@ -4830,13 +4840,31 @@ int main(int argc, char** argv) {
     const std::string state = out + "/repeater-status-state";
     std::filesystem::remove_all(state);
     CompanionUi ui(client, {{0, "Public"}}, state, identity_a);
-    Contact repeater; repeater.name = "Status Relay"; repeater.type = 2;
+    ui.setStatusHeaderForTest({"12:34", 77, false, true});
+    Contact repeater; repeater.name = "Status Relay A"; repeater.type = 2;
     std::vector<uint8_t> key(32, 0x5c);
     repeater.public_key = hex(key.data(), key.size());
-    ui.setContacts({repeater});
+    Contact repeater_b; repeater_b.name = "Status Relay B"; repeater_b.type = 2;
+    std::vector<uint8_t> key_b(32, 0x6d);
+    repeater_b.public_key = hex(key_b.data(), key_b.size());
+    ui.setContacts({repeater, repeater_b});
     ui.key(UiKey::Right); // Contacts
     ui.key(UiKey::Enter); // repeater tools
-    ui.key(UiKey::Down);  // login
+    const size_t outgoing_before_unauthenticated_queries = io.outgoing.size();
+    ui.key(UiKey::Down); ui.key(UiKey::Down); // Status before logging in.
+    ui.key(UiKey::Enter);
+    assert(ui.screen() == UiScreen::RepeaterStatus);
+    assert(ui.repeaterStatusMessage() == "status.login_first");
+    assert(!ui.repeaterStatusHasData() && !ui.repeaterStatusStale());
+    assert(status_requests == 0 && io.outgoing.size() == outgoing_before_unauthenticated_queries);
+    ui.key(UiKey::Back);
+    ui.key(UiKey::Down); // Neighbours before logging in.
+    ui.key(UiKey::Enter);
+    assert(ui.screen() == UiScreen::RepeaterNeighbours);
+    assert(ui.repeaterNeighboursMessage() == "status.login_first");
+    assert(status_requests == 0 && io.outgoing.size() == outgoing_before_unauthenticated_queries);
+    ui.key(UiKey::Back);
+    ui.key(UiKey::Up); ui.key(UiKey::Up); // Return to Log in.
     ui.key(UiKey::Enter); // password options
     ui.key(UiKey::Enter); // guest login with empty password
     std::vector<uint8_t> login_ok{0x85, 0}; // guest role, then full-key prefix
@@ -4850,6 +4878,7 @@ int main(int argc, char** argv) {
     assert(ui.screen() == UiScreen::RepeaterStatus);
     assert(ui.repeaterStatusMessage() == "Waiting for repeater");
     assert(status_requests == 1 && io.outgoing.back()[0] == 27);
+    assert(!ui.repeaterStatusHasData());
     assert(saveSimulatorScreenshot(out + "/repeater-status-waiting-320x170.ppm"));
 
     std::vector<uint8_t> reply(64, 0);
@@ -4880,19 +4909,52 @@ int main(int argc, char** argv) {
     assert(ui.repeaterStatusScrollY() > 200);
     assert(saveSimulatorScreenshot(out + "/repeater-status-bottom-320x170.ppm"));
 
-    // R is a manual refresh; a reply timeout leaves the old snapshot visible
-    // and stale. A local ERR produces a different status and keeps that data.
+    // R clears the previous snapshot immediately; timeout and local rejection
+    // cannot resurrect it as stale data.
     status_timeout_ms = 80;
     assert(EvdevKeyboard::keyEvent(KEY_R, 1, false, false, ui));
     assert(status_requests == 2 && ui.repeaterStatusMessage() == "Waiting for repeater");
+    assert(!ui.repeaterStatusHasData() && !ui.repeaterStatusStale());
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
     ui.pollCompanion(0);
-    assert(ui.repeaterStatusHasData() && ui.repeaterStatusStale());
+    assert(!ui.repeaterStatusHasData() && !ui.repeaterStatusStale());
     assert(ui.repeaterStatusMessage() == "No response from repeater");
     accept_status = false;
     assert(EvdevKeyboard::keyEvent(KEY_R, 1, false, false, ui));
-    assert(status_requests == 3 && ui.repeaterStatusHasData() && ui.repeaterStatusStale());
+    assert(status_requests == 3 && !ui.repeaterStatusHasData() && !ui.repeaterStatusStale());
     assert(ui.repeaterStatusMessage().find("Could not send status request") == 0);
+
+    // After A's successful snapshot, opening B without logging in must show
+    // only the login prompt. A delayed A push must not populate B's screen.
+    ui.key(UiKey::Back); // Contact actions
+    ui.key(UiKey::Back); // Contacts, A remains selected
+    ui.key(UiKey::Down); // B
+    ui.key(UiKey::Enter);
+    assert(ui.screen() == UiScreen::ContactActions);
+    ui.key(UiKey::Down); ui.key(UiKey::Down); // Status
+    ui.key(UiKey::Enter);
+    assert(ui.screen() == UiScreen::RepeaterStatus);
+    assert(ui.repeaterStatusMessage() == "status.login_first");
+    assert(!ui.repeaterStatusHasData() && !ui.repeaterStatusStale());
+    io.incoming.push_back(reply); // Late successful response from repeater A.
+    ui.pollCompanion(0);
+    assert(ui.repeaterStatusMessage() == "status.login_first");
+    assert(!ui.repeaterStatusHasData());
+
+    // A disconnect/reconnect invalidates the GUI's in-memory login session.
+    // Reopening Status for A must therefore be login-only as well.
+    ui.setStatusHeaderForTest({"12:34", 77, false, false});
+    ui.setStatusHeaderForTest({"12:34", 77, false, true});
+    ui.key(UiKey::Back); // Contact actions for B
+    ui.key(UiKey::Back); // Contacts
+    ui.key(UiKey::Up);   // A
+    ui.key(UiKey::Enter);
+    ui.key(UiKey::Down); ui.key(UiKey::Down); // Status
+    ui.key(UiKey::Enter);
+    assert(ui.screen() == UiScreen::RepeaterStatus);
+    assert(ui.repeaterStatusMessage() == "status.login_first");
+    assert(!ui.repeaterStatusHasData() && !ui.repeaterStatusStale());
+    assert(status_requests == 3);
   }
 
   // Guest login can open the paginated Repeater Neighbours view. A unique
@@ -5016,22 +5078,35 @@ int main(int argc, char** argv) {
     assert(ui.repeaterNeighboursScrollY() > 0);
     assert(saveSimulatorScreenshot(out + "/repeater-neighbours-bottom-320x170.ppm"));
 
-    response_timeout = 40;
+    // One refresh returns nine entries plus the repeater's five AES alignment
+    // bytes. Decode and render every returned neighbour.
     ui.key(UiKey::Refresh);
     assert(neighbour_requests == 3);
+    std::vector<RepeaterNeighbour> nine_entries(first_page.begin(), first_page.begin() + 9);
+    auto nine_entry_response = make_page(0x2002, 9, 9, nine_entries);
+    nine_entry_response.insert(nine_entry_response.end(), 5, 0);
+    io.incoming.push_back(std::move(nine_entry_response));
+    ui.pollCompanion(0);
+    assert(ui.repeaterNeighbours().size() == 9 && ui.repeaterNeighbourTotal() == 9);
+    assert(ui.repeaterNeighbourLabel(8) == "380203040506");
+    assert(saveSimulatorScreenshot(out + "/repeater-neighbours-nine-320x170.ppm"));
+
+    response_timeout = 40;
+    ui.key(UiKey::Refresh);
+    assert(neighbour_requests == 4);
     std::this_thread::sleep_for(std::chrono::milliseconds(55));
     ui.pollCompanion(0);
-    assert(ui.repeaterNeighbours().size() == 12 && ui.repeaterNeighboursStale());
+    assert(ui.repeaterNeighbours().size() == 9 && ui.repeaterNeighboursStale());
     assert(ui.repeaterNeighboursMessage() == "No response from repeater");
     accept_neighbour_request = false;
     ui.key(UiKey::Refresh);
-    assert(neighbour_requests == 4 && ui.repeaterNeighbours().size() == 12 && ui.repeaterNeighboursStale());
+    assert(neighbour_requests == 5 && ui.repeaterNeighbours().size() == 9 && ui.repeaterNeighboursStale());
     assert(ui.repeaterNeighboursMessage().find("Could not send neighbours request") == 0);
 
     accept_neighbour_request = true;
     ui.key(UiKey::Refresh);
-    assert(neighbour_requests == 5);
-    io.incoming.push_back(make_page(0x2003, 0, 0, {}));
+    assert(neighbour_requests == 6);
+    io.incoming.push_back(make_page(0x2004, 0, 0, {}));
     ui.pollCompanion(0);
     assert(ui.repeaterNeighbours().empty() && ui.repeaterNeighbourTotal() == 0);
     assert(saveSimulatorScreenshot(out + "/repeater-neighbours-empty-320x170.ppm"));
@@ -5610,7 +5685,7 @@ int main(int argc, char** argv) {
     const auto release = appReleaseInfo("v1.19.0-cardputer-zero.7");
     assert(release.companion_version == "1.19.0");
     assert(release.cardputer_release == ".7");
-    assert(appGuiVersion() == "0.2.0");
+    assert(appGuiVersion() == "0.2.1");
     assert(uiDictionariesHaveSameKeys());
     auto render_about = [&](UiLanguage language, const std::string& suffix) {
       const std::string state = out + "/about-version-" + suffix;

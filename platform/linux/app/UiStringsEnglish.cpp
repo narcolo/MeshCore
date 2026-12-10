@@ -134,6 +134,7 @@ const UiTextDictionary& englishUiDictionary()
     {"route.direct_hops", "Direct / 0 hops"}, {"route.last_advert_hops", "Last Advert path / {count} hops"},
     {"route.querying", "Querying saved Advert path..."},
     {"status.waiting_repeater", "Waiting for repeater..."},
+    {"status.login_first", "Please log in first"},
     {"status.connection_not_ready", "Companion not ready"},
     {"status.connection_error", "Companion: {detail}"},
     {"status.no_response", "No response from repeater"},

@@ -27,6 +27,18 @@
 #include <sstream>
 
 namespace meshcore_linux {
+
+std::string sharePositionDestinationLabel(const SharePositionDestination& destination) {
+  if (!destination.channel || destination.name.empty()) return destination.name;
+  // Public is the built-in channel, not a hashtag channel. Some Companion
+  // builds expose its display name as "#Public"; don't show that marker here.
+  if (destination.channel_index == 0 && destination.name.front() == '#')
+    return destination.name.substr(1);
+  // Hashtag channels already carry their marker in the stored channel name.
+  // Leave ordinary/private channel names untouched.
+  return destination.name;
+}
+
 namespace {
 constexpr int kWidth = 320, kHeight = 170;
 constexpr uint8_t kAdvertTypeChat = 1, kAdvertTypeRepeater = 2,
@@ -700,6 +712,7 @@ const UiMessage& CompanionUi::messageAt(size_t message_index) const {
 void CompanionUi::invalidateMessagePage(){message_page_key_.clear();message_page_cache_.clear();message_page_start_=0;}
 
 void CompanionUi::setConnectionError(const std::string& error) {
+  logged_in_repeater_keys_.clear();
   if (share_active_) cancelSharePosition("share.connection_lost");
   if (advert_location_active_) cancelAdvertLocation();
   const size_t detail = error.rfind(": ");
@@ -895,6 +908,7 @@ void CompanionUi::setStatus(const std::string& status) {
 void CompanionUi::updateStatusHeader(bool companion_ready) {
   const bool changed = companion_ready_ != companion_ready;
   companion_ready_ = companion_ready;
+  if (changed && !companion_ready_) logged_in_repeater_keys_.clear();
   if (changed && companion_ready_ && !radio_setup_active_ &&
       ::access(radio_setup_pending_marker_path_.c_str(), F_OK) == 0 &&
       ::access(radio_setup_marker_path_.c_str(), F_OK) != 0) {
@@ -915,6 +929,7 @@ void CompanionUi::updateStatusHeader(bool companion_ready) {
 void CompanionUi::setStatusHeaderForTest(const CompactStatusSnapshot& snapshot) {
   const bool changed = companion_ready_ != snapshot.companion_ready;
   companion_ready_ = snapshot.companion_ready;
+  if (changed && !companion_ready_) logged_in_repeater_keys_.clear();
   if (status_header_) status_header_->setSnapshotForTest(snapshot);
   if (changed && (screen_ == UiScreen::Service || screen_ == UiScreen::CompanionMenu)) render();
 }
@@ -2658,9 +2673,11 @@ void CompanionUi::handleLoginEvent(const Event& event) {
       !std::equal(frame.begin() + 2, frame.begin() + 8, pending_login_public_key_.begin())) return;
   login_outstanding_ = false;
   if (event.type == EventType::LoginFail) {
+    logged_in_repeater_keys_.erase(route_contact_key_);
     repeater_login_state_ = RepeaterLoginState::UnexpectedResponse;
     login_status_ = "Unexpected login response from repeater";
   } else {
+    logged_in_repeater_keys_.insert(route_contact_key_);
     repeater_login_state_ = RepeaterLoginState::Success;
     const uint8_t role = frame[1];
     login_role_ = role == 1 ? "Admin" : role <= 2 ? "Guest" : "Role unknown";
@@ -2680,28 +2697,42 @@ void CompanionUi::handleLoginEvent(const Event& event) {
 void CompanionUi::requestRepeaterStatus() {
   std::vector<uint8_t> remote;
   if (!parseHex(route_contact_key_, remote) || remote.size() != 32) {
+    repeater_status_data_ = {};
+    repeater_status_has_data_ = false;
+    repeater_status_stale_ = false;
+    repeater_status_scroll_y_ = 0;
+    repeater_status_contact_key_ = route_contact_key_;
+    pending_status_public_key_.clear();
     repeater_status_state_ = RepeaterStatusState::CommandError;
     repeater_status_message_ = "Selected repeater identity is invalid";
     screen_ = UiScreen::RepeaterStatus;
     render();
     return;
   }
-  if (repeater_status_state_ == RepeaterStatusState::Waiting) {
+  // Ignore repeated activation while this exact request is in flight. A new
+  // repeater selection or a completed/expired request starts with an empty
+  // snapshot so data from the previous request cannot remain on screen.
+  if (repeater_status_state_ == RepeaterStatusState::Waiting &&
+      pending_status_public_key_ == remote && repeater_status_contact_key_ == route_contact_key_) {
     screen_ = UiScreen::RepeaterStatus;
-    if (pending_status_public_key_ != remote) {
-      repeater_status_state_ = RepeaterStatusState::CommandError;
-      repeater_status_message_ = "Another status request is still pending";
-    }
     render();
     return;
   }
-  if (repeater_status_contact_key_ != route_contact_key_) {
-    repeater_status_data_ = {};
-    repeater_status_has_data_ = false;
-    repeater_status_stale_ = false;
-    repeater_status_scroll_y_ = 0;
-    repeater_status_contact_key_ = route_contact_key_;
+
+  repeater_status_data_ = {};
+  repeater_status_has_data_ = false;
+  repeater_status_stale_ = false;
+  repeater_status_scroll_y_ = 0;
+  repeater_status_contact_key_ = route_contact_key_;
+  pending_status_public_key_.clear();
+  if (logged_in_repeater_keys_.count(route_contact_key_) == 0) {
+    repeater_status_state_ = RepeaterStatusState::LoginRequired;
+    repeater_status_message_ = "status.login_first";
+    screen_ = UiScreen::RepeaterStatus;
+    render();
+    return;
   }
+
   pending_status_public_key_ = remote;
   repeater_status_min_event_sequence_ = companion_.latestEventSequence() + 1;
   repeater_status_state_ = RepeaterStatusState::Waiting;
@@ -2712,8 +2743,8 @@ void CompanionUi::requestRepeaterStatus() {
   uint32_t timeout_ms = 0;
   std::string error;
   if (!companion_.beginStatusRequest(remote, timeout_ms, error)) {
+    pending_status_public_key_.clear();
     repeater_status_state_ = RepeaterStatusState::CommandError;
-    repeater_status_stale_ = repeater_status_has_data_;
     repeater_status_message_ = error.empty() ? "Could not send status request" :
         "Could not send status request: " + error;
     render();
@@ -2731,14 +2762,16 @@ void CompanionUi::handleRepeaterStatusEvent(const Event& event) {
   if (repeater_status_state_ != RepeaterStatusState::Waiting ||
       event.sequence < repeater_status_min_event_sequence_ ||
       pending_status_public_key_.size() != 32 || frame.size() < 8 ||
+      repeater_status_contact_key_ != route_contact_key_ ||
       !std::equal(frame.begin() + 2, frame.begin() + 8, pending_status_public_key_.begin())) return;
   RepeaterStatus decoded;
   std::string error;
   if (!CompanionTools::decodeRepeaterStatus(frame, decoded, error)) {
+    pending_status_public_key_.clear();
     repeater_status_state_ = RepeaterStatusState::InvalidResponse;
     repeater_status_message_ = error;
-    repeater_status_stale_ = repeater_status_has_data_;
   } else {
+    pending_status_public_key_.clear();
     repeater_status_data_ = std::move(decoded);
     repeater_status_has_data_ = true;
     repeater_status_stale_ = false;
@@ -2749,6 +2782,14 @@ void CompanionUi::handleRepeaterStatusEvent(const Event& event) {
 }
 
 void CompanionUi::requestRepeaterNeighbours(uint16_t offset) {
+  if (logged_in_repeater_keys_.count(route_contact_key_) == 0) {
+    repeater_neighbours_state_ = RepeaterNeighboursState::LoginRequired;
+    repeater_neighbours_message_ = "status.login_first";
+    repeater_neighbours_stale_ = repeater_neighbours_has_data_;
+    screen_ = UiScreen::RepeaterNeighbours;
+    render();
+    return;
+  }
   std::vector<uint8_t> remote;
   if (!parseHex(repeater_neighbours_contact_key_, remote) || remote.size() != 32) {
     repeater_neighbours_state_ = RepeaterNeighboursState::CommandError;
@@ -3231,8 +3272,9 @@ void CompanionUi::pollCompanion(int timeout_ms) {
   }
   if (repeater_status_state_ == RepeaterStatusState::Waiting &&
       std::chrono::steady_clock::now() >= repeater_status_deadline_) {
+    pending_status_public_key_.clear();
     repeater_status_state_ = RepeaterStatusState::Timeout;
-    repeater_status_stale_ = repeater_status_has_data_;
+    repeater_status_stale_ = false;
     repeater_status_message_ = "No response from repeater";
     if (screen_ == UiScreen::RepeaterStatus) render();
   }
@@ -4897,6 +4939,12 @@ void CompanionUi::renderRepeaterStatus() {
   if (!repeater_status_has_data_) {
     const bool waiting = repeater_status_state_ == RepeaterStatusState::Waiting;
     const bool timeout = repeater_status_state_ == RepeaterStatusState::Timeout;
+    const bool login_required = repeater_status_state_ == RepeaterStatusState::LoginRequired;
+    if (login_required) {
+      label(content_, tr("status.login_first").c_str(), 8, 24, 294, 24,
+            &lv_font_montserrat_14, kWarning);
+      return;
+    }
     const std::string title = tr(waiting ? "status.waiting_repeater" :
                                   timeout ? "status.no_response" : "status.could_not_load_status");
     const lv_color_t color = waiting ? kAccent : kError;
@@ -4989,14 +5037,16 @@ void CompanionUi::renderRepeaterNeighbours() {
   if (!repeater_neighbours_has_data_) {
     const bool waiting = repeater_neighbours_state_ == RepeaterNeighboursState::Waiting;
     const bool timeout = repeater_neighbours_state_ == RepeaterNeighboursState::Timeout;
+    const bool login_required = repeater_neighbours_state_ == RepeaterNeighboursState::LoginRequired;
     const bool command_error = repeater_neighbours_state_ == RepeaterNeighboursState::CommandError ||
         repeater_neighbours_state_ == RepeaterNeighboursState::InvalidResponse;
-    const std::string title = tr(waiting ? "status.waiting_repeater" :
+    const std::string title = tr(login_required ? "status.login_first" :
+                        waiting ? "status.waiting_repeater" :
                         timeout ? "status.no_response" :
                         repeater_neighbours_state_ == RepeaterNeighboursState::Empty
                             ? "status.neighbour_count" : "status.could_not_load_neighbours");
     label(content_, title.c_str(), 8, 18, 294, 22, &lv_font_montserrat_14,
-          (waiting || (!command_error && !timeout)) ? kAccent : kError);
+          login_required ? kWarning : (waiting || (!command_error && !timeout)) ? kAccent : kError);
     if (!repeater_neighbours_message_.empty() && !waiting && !timeout &&
         repeater_neighbours_state_ != RepeaterNeighboursState::Empty)
       label(content_, trKnown(repeater_neighbours_message_).c_str(), 8, 46, 294, 42,
@@ -5024,10 +5074,15 @@ void CompanionUi::renderRepeaterNeighbours() {
     return;
   }
 
+  const bool login_required = repeater_neighbours_state_ == RepeaterNeighboursState::LoginRequired;
+  if (login_required)
+    label(content_, tr("status.login_first").c_str(), 6, 0, 294, 15,
+          &lv_font_montserrat_12, kWarning);
+  const int header_offset = login_required ? 16 : 0;
   const std::string summary = std::to_string(repeater_neighbours_.size()) + "/" +
       std::to_string(repeater_neighbour_total_) +
       tr(repeater_neighbours_stale_ ? "status.cached_stale" : "status.newest_first");
-  label(content_, summary.c_str(), 4, 0, 302, 14, &lv_font_montserrat_10,
+  label(content_, summary.c_str(), 4, header_offset, 302, 14, &lv_font_montserrat_10,
         repeater_neighbours_stale_ ? kWarning : kMuted);
   if (repeater_neighbours_state_ == RepeaterNeighboursState::Waiting)
     label(content_, tr("nav.wait").c_str(), 232, 0, 72, 16, &lv_font_montserrat_10, kAccent);
@@ -5042,14 +5097,14 @@ void CompanionUi::renderRepeaterNeighbours() {
 
   auto* headings = lv_obj_create(content_);
   lv_obj_remove_style_all(headings);
-  lv_obj_set_pos(headings, 1, 15);
+  lv_obj_set_pos(headings, 1, 15 + header_offset);
   lv_obj_set_size(headings, 304, 15);
   stylePanel(headings, kFocus);
   label(headings, tr("status.neighbour_head_name").c_str(), 6, 0, 180, 15, &lv_font_montserrat_10, kAccent);
   label(headings, tr("status.neighbour_head_snr").c_str(), 188, 0, 48, 15, &lv_font_montserrat_10, kAccent);
   label(headings, tr("status.neighbour_head_heard").c_str(), 240, 0, 60, 15, &lv_font_montserrat_10, kAccent);
 
-  int y = 32;
+  int y = 32 + header_offset;
   for (size_t index = 0; index < repeater_neighbours_.size(); ++index) {
     const auto& entry = repeater_neighbours_[index];
     const std::string identity = repeaterNeighbourLabel(index);
@@ -6343,7 +6398,7 @@ void CompanionUi::renderSharePositionDestinations() {
     lv_obj_set_style_border_width(item, selected ? 2 : 1, 0);
     if (selected) selected_row = item;
     label(item, selected ? ">" : " ", 5, 2, 18, 20, &lv_font_montserrat_16, kAccent);
-    const std::string title = destination.channel ? "#" + destination.name : destination.name;
+    const std::string title = sharePositionDestinationLabel(destination);
     auto* title_label = label(item, title.c_str(), 27, 2, 268, 20,
                               &lv_font_montserrat_16, kText);
     lv_label_set_long_mode(title_label, LV_LABEL_LONG_DOT);
@@ -6354,8 +6409,7 @@ void CompanionUi::renderSharePositionDestinations() {
 void CompanionUi::renderSharePositionConfirm() {
   label(content_, tr("share.confirm_heading").c_str(), 7, 3, 296, 19,
         &lv_font_montserrat_14, kAccent);
-  const std::string destination = (share_destination_.channel ? "#" : "") +
-      share_destination_.name;
+  const std::string destination = sharePositionDestinationLabel(share_destination_);
   auto* name = label(content_, destination.c_str(), 7, 25, 296, 22,
                      &lv_font_montserrat_16, kText);
   lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
@@ -6379,8 +6433,7 @@ void CompanionUi::renderSharePositionConfirm() {
 void CompanionUi::renderSharePositionWaiting() {
   label(content_, tr("share.waiting").c_str(), 8, 9, 294, 24,
         &lv_font_montserrat_16, kAccent);
-  const std::string destination = (share_destination_.channel ? "#" : "") +
-      share_destination_.name;
+  const std::string destination = sharePositionDestinationLabel(share_destination_);
   auto* name = label(content_, destination.c_str(), 8, 39, 294, 21,
                      &lv_font_montserrat_16, kText);
   lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
@@ -6395,8 +6448,7 @@ void CompanionUi::renderSharePositionResult() {
   const bool success = share_result_key_ == "share.sent";
   label(content_, tr(share_result_key_.empty() ? "share.send_failed" : share_result_key_).c_str(),
         8, 10, 294, 25, &lv_font_montserrat_16, success ? kAccent : kWarning);
-  const std::string destination = (share_destination_.channel ? "#" : "") +
-      share_destination_.name;
+  const std::string destination = sharePositionDestinationLabel(share_destination_);
   auto* name = label(content_, destination.c_str(), 8, 41, 294, 21,
                      &lv_font_montserrat_16, kText);
   lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);

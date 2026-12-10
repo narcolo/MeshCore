@@ -954,14 +954,38 @@ bool CompanionTools::decodeRepeaterNeighbours(const std::vector<uint8_t>& frame,
   constexpr size_t header_size = 10; // 0x8c, reserved, request tag, total, returned
   constexpr size_t identifier_size = 6;
   constexpr size_t entry_size = identifier_size + 4 + 1;
-  if (frame.size() < header_size || frame[0] != kPushBinaryResponse) {
-    error = "invalid neighbours response header";
+  if (frame.size() < header_size) {
+    error = "malformed neighbours response header: got " + std::to_string(frame.size()) +
+        " bytes, expected at least " + std::to_string(header_size);
+    return false;
+  }
+  if (frame[0] != kPushBinaryResponse) {
+    error = "unexpected neighbours response code";
     return false;
   }
   const uint16_t total = readU16(frame.data() + 6);
   const uint16_t count = readU16(frame.data() + 8);
-  if (frame.size() - header_size != static_cast<size_t>(count) * entry_size) {
-    error = "malformed neighbours response length";
+  const size_t actual_payload_size = frame.size() - header_size;
+  const size_t expected_payload_size = static_cast<size_t>(count) * entry_size;
+  // The repeater plaintext includes a 4-byte response tag followed by the
+  // 4-byte total/count fields and the neighbour records. AES decrypt returns
+  // that plaintext rounded to a 16-byte boundary; the Companion's 0x8c wrapper
+  // removes the inner tag, leaving only zero alignment bytes after the records.
+  const size_t plaintext_size = 8 + expected_payload_size;
+  const size_t aes_padding_size = (16 - (plaintext_size % 16)) % 16;
+  const bool exact_records = actual_payload_size == expected_payload_size;
+  const bool aligned_records = aes_padding_size > 0 &&
+      actual_payload_size == expected_payload_size + aes_padding_size;
+  const bool zero_padding = aligned_records &&
+      std::all_of(frame.begin() + header_size + expected_payload_size, frame.end(),
+                  [](uint8_t byte) { return byte == 0; });
+  if (!exact_records && !zero_padding) {
+    error = "malformed neighbours response length: got " +
+        std::to_string(actual_payload_size) + " payload bytes, expected " +
+        std::to_string(expected_payload_size) + " record bytes" +
+        (aes_padding_size ? " or " + std::to_string(expected_payload_size + aes_padding_size) +
+                                " bytes including AES alignment" : std::string()) +
+        " for " + std::to_string(count) + " entries";
     return false;
   }
   RepeaterNeighboursPage decoded;
