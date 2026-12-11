@@ -1,7 +1,7 @@
-# AppStore submission checklist — v1.19.0-cardputer-zero.7
+# AppStore submission checklist — v1.19.0-gui0.2.1
 
-Candidate versions: Debian `1.19.0.cardputer.zero.7`, About
-`v1.19.0-cardputer-zero.7`, GUI `0.2.0`, upstream Companion `1.19.0`. Permanent
+Candidate versions: Debian `1.19.0.gui0.2.1`, About
+`v1.19.0-gui0.2.1`, GUI `0.2.1`, upstream Companion `1.19.0`. Permanent
 share code: `MCZP`. This checklist is for review; do not submit yet.
 
 Do not submit until the following are checked on the exact final `.deb` and stock device.
@@ -22,13 +22,14 @@ Do not submit until the following are checked on the exact final `.deb` and stoc
 - [ ] Reboot: launch GUI, verify green dot and exactly one Companion process.
 - [ ] Verify BLE discovery/pairing from the official mobile app and radio parameter setup.
 - [ ] With GUI closed, verify one incoming LoRa channel message and one DM are stored and each plays one chime.
-- [ ] Upgrade from GitHub `.6` with a verified private backup; preserve identity, radio settings, channels, contacts, and channel/DM history; retain previous autostart preference and exactly one radio owner.
-- [ ] Verify Wizard, Manual setup, Network (path, scope), Tools → GPS, and one-time Advert coordinates on the exact `.7` package.
+- [ ] Upgrade from the published `.7` package with a verified private backup; preserve identity, radio settings, GPS preference, channels, contacts, GUI settings, and channel/DM history; retain previous Companion running/autostart preferences and exactly one radio owner.
+- [ ] Verify Wizard, Manual setup, Network (path, scope), Tools → GPS, and one-time Advert coordinates on the exact candidate package.
 - [ ] Independently test Start, Stop, and Start on boot with stock user permissions; verify each state after reboot where applicable.
 - [ ] Report the Android BLE 1,002-contact test separately. It is not a prerequisite to ordinary package installation, but remains pending until performed on a phone.
 
 ## Submission
 
+- [ ] Include the GUI 0.2.1 changes in the detailed App Store description; the current Developer Center listing form has no separate release-notes field.
 - [ ] Review exact checker output and physical test evidence.
 - [ ] Obtain approval of listing and package.
 - [ ] Submit the package through Developer Center. For a first app, follow its current review process, including any required real-device demonstration video.

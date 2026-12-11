@@ -302,11 +302,11 @@ int main(int argc, char** argv) {
     const std::string manifest = about_state + "/RELEASE-MANIFEST.txt";
     {
       std::ofstream file(manifest);
-      file << "Release: v1.19.0-cardputer-zero.6\n"
+      file << "Release: v1.19.0-gui0.2.1\n"
               "Profile: full\nArchitecture: aarch64\n";
     }
     const std::string release_version = appVersionFromReleaseManifest(manifest);
-    assert(release_version == "v1.19.0-cardputer-zero.6");
+    assert(release_version == "v1.19.0-gui0.2.1");
     assert(appVersionFromReleaseManifest(about_state + "/missing-manifest") == appBuildVersion());
     assert(uiText(kEnglishLanguage, "about.product") == "MeshCore for M5 CardputerZero");
     assert(uiText(kPolishLanguage, "about.product") == "MeshCore for M5 CardputerZero");
@@ -324,7 +324,7 @@ int main(int argc, char** argv) {
     assert(saveSimulatorScreenshot(out + "/setup-about-en-320x170.ppm"));
     about_ui.key(UiKey::Enter);
     assert(about_ui.screen() == UiScreen::About);
-    assert(about_ui.appVersion() == "v1.19.0-cardputer-zero.6");
+    assert(about_ui.appVersion() == "v1.19.0-gui0.2.1");
     assert(about_io.outgoing.empty()); // About works with Companion stopped and is read-only.
     assert(saveSimulatorScreenshot(out + "/about-en-320x170.ppm"));
     about_ui.key(UiKey::Back);
@@ -1312,10 +1312,14 @@ int main(int argc, char** argv) {
     }
     assert(uiFormat(kEnglishLanguage, "channel.badge.unread", {{"count", "1"}}) == "New: 1");
     assert(uiFormat(kEnglishLanguage, "channel.badge.unread", {{"count", "20"}}) == "New: 20");
+    assert(uiFormat(kEnglishLanguage, "share.confirm_heading", {{"destination", "waska"}}) ==
+           "Send position to: waska");
     assert(uiText(kEnglishLanguage, "channel.badge.read") == "Read");
     assert(uiText(kEnglishLanguage, "channel.badge.empty") == "Empty");
     assert(uiFormat(kPolishLanguage, "channel.badge.unread", {{"count", "1"}}) == "Nowe: 1");
     assert(uiFormat(kPolishLanguage, "channel.badge.unread", {{"count", "20"}}) == "Nowe: 20");
+    assert(uiFormat(kPolishLanguage, "share.confirm_heading", {{"destination", "waska"}}) ==
+           "Wyślij pozycję do: waska");
     assert(uiText(kPolishLanguage, "channel.badge.read") == "Przeczytane");
     assert(uiText(kPolishLanguage, "channel.badge.empty") == "Pusto");
     const UiTextDictionary partial_polish{{"count.label", ""}};
@@ -4957,6 +4961,65 @@ int main(int argc, char** argv) {
     assert(status_requests == 3);
   }
 
+  // A failed re-login invalidates the repeater's in-memory session. Status
+  // fields from the earlier successful response must not reappear afterward.
+  {
+    FakeTransport io;
+    size_t status_requests = 0;
+    io.on_send = [&](const std::vector<uint8_t>& command) {
+      if (command.empty() || (command[0] != 26 && command[0] != 27)) return;
+      if (command[0] == 27) ++status_requests;
+      io.incoming.push_back({6, 0, 1, 2, 3, 4, 0xe8, 0x03, 0, 0});
+    };
+    CompanionTools client(io);
+    const std::string state = out + "/repeater-status-failed-login-state";
+    std::filesystem::remove_all(state);
+    CompanionUi ui(client, {{0, "Public"}}, state, identity_a);
+    Contact repeater; repeater.name = "Login Relay"; repeater.type = 2;
+    std::vector<uint8_t> key(32, 0x73);
+    repeater.public_key = hex(key.data(), key.size());
+    ui.setContacts({repeater});
+    ui.key(UiKey::Right); // Contacts
+    ui.key(UiKey::Enter); // repeater tools
+    ui.key(UiKey::Down);  // Log in
+    ui.key(UiKey::Enter); // password options
+    ui.key(UiKey::Enter); // guest login
+    std::vector<uint8_t> login_ok{0x85, 0};
+    login_ok.insert(login_ok.end(), key.begin(), key.begin() + 6);
+    io.incoming.push_back(std::move(login_ok));
+    ui.pollCompanion(0);
+    assert(ui.loginStatus() == "Login successful");
+    ui.key(UiKey::Enter); // back to tools
+    ui.key(UiKey::Down);  // Status
+    ui.key(UiKey::Enter);
+    assert(status_requests == 1 && ui.repeaterStatusMessage() == "Waiting for repeater");
+
+    std::vector<uint8_t> status_reply(64, 0);
+    status_reply[0] = 0x87;
+    std::copy(key.begin(), key.begin() + 6, status_reply.begin() + 2);
+    status_reply[8] = 1;
+    io.incoming.push_back(std::move(status_reply));
+    ui.pollCompanion(0);
+    assert(ui.repeaterStatusHasData() && !ui.repeaterStatusStale());
+
+    ui.key(UiKey::Back); // tools, with Status selected
+    ui.key(UiKey::Up);   // Log in
+    ui.key(UiKey::Enter);
+    ui.key(UiKey::Enter); // guest login again
+    std::vector<uint8_t> login_fail{0x86, 0};
+    login_fail.insert(login_fail.end(), key.begin(), key.begin() + 6);
+    io.incoming.push_back(std::move(login_fail));
+    ui.pollCompanion(0);
+    assert(ui.loginStatus() == "Unexpected login response from repeater");
+    ui.key(UiKey::Enter); // back to tools
+    ui.key(UiKey::Down);  // Status
+    ui.key(UiKey::Enter);
+    assert(ui.screen() == UiScreen::RepeaterStatus);
+    assert(ui.repeaterStatusMessage() == "status.login_first");
+    assert(!ui.repeaterStatusHasData() && !ui.repeaterStatusStale());
+    assert(status_requests == 1);
+  }
+
   // Guest login can open the paginated Repeater Neighbours view. A unique
   // six-byte contact match resolves to its name; an ambiguous prefix remains
   // displayed as the raw identifier. Scrolling to the page end fetches the
@@ -5679,12 +5742,13 @@ int main(int argc, char** argv) {
     }
   }
 
-  // About reports the upstream Companion base, the Cardputer Zero release
-  // suffix, and the independently versioned GUI in both dictionaries.
+  // About reports the upstream Companion base and independent GUI version
+  // without the removed Cardputer release-number line.
   {
-    const auto release = appReleaseInfo("v1.19.0-cardputer-zero.7");
+    const auto release = appReleaseInfo("v1.19.0-gui0.2.1");
     assert(release.companion_version == "1.19.0");
-    assert(release.cardputer_release == ".7");
+    assert(appReleaseInfo("v1.19.0-gui0.2.1-pkg1").companion_version == "1.19.0");
+    assert(appReleaseInfo("v1.19.0-cardputer-zero.7").companion_version == "1.19.0");
     assert(appGuiVersion() == "0.2.1");
     assert(uiDictionariesHaveSameKeys());
     auto render_about = [&](UiLanguage language, const std::string& suffix) {
@@ -5696,7 +5760,7 @@ int main(int argc, char** argv) {
       FakeTransport io;
       CompanionTools tools(io);
       CompanionUi ui(tools, {{0, "Public"}}, state, identity_a);
-      ui.setAppVersionForTest("v1.19.0-cardputer-zero.7");
+      ui.setAppVersionForTest("v1.19.0-gui0.2.1");
       ui.setStatusHeaderForTest({"12:34", 77, false, true});
       ui.key(UiKey::Right); ui.key(UiKey::Right); ui.key(UiKey::Right); // Setup
       for (int i = 0; i < 7; ++i) ui.key(UiKey::Down); // About

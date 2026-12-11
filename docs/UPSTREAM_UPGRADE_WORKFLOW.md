@@ -38,8 +38,11 @@ To exercise an in-place transition from a previous Full package, set
 test then installs that version into a disposable test home before upgrading
 to the candidate.
 
-The proposed release tag is `v1.19.0-cardputer-zero.1`. To use another
-revision for the same upstream version, set `MESHCORE_RELEASE_TAG` explicitly.
+The release tag is derived as `v<upstream>-gui<gui>`, for example
+`v1.20.0-gui0.2.1`. After a successful merge, the script commits the selected
+upstream version into `packaging/cardputer-zero-deb/upstream-version` and resets
+`package-revision` to `0`; the GUI version remains unchanged. The Debian version
+and package filename are derived from those files.
 
 ## Resuming a conflicted merge
 

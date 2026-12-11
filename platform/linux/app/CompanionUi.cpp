@@ -6242,22 +6242,19 @@ void CompanionUi::renderAbout() {
   lv_obj_t* panel = lv_obj_create(content_);
   lv_obj_remove_style_all(panel);
   lv_obj_set_pos(panel, 1, 1);
-  lv_obj_set_size(panel, 308, 104);
+  lv_obj_set_size(panel, 308, 84);
   stylePanel(panel, kRow);
   const std::string product = tr("about.product");
   const AppReleaseInfo release = appReleaseInfo(app_version_);
   const std::string companion = uiFormat(language_, "about.companion_version",
       {{"version", release.companion_version}});
-  const std::string cardputer = uiFormat(language_, "about.cardputer_release",
-      {{"release", release.cardputer_release}});
   const std::string gui = uiFormat(language_, "about.gui_version",
       {{"version", appGuiVersion()}});
   const std::string license = tr("about.core_license");
   label(panel, product.c_str(), 9, 2, 286, 20, &lv_font_montserrat_16, kText);
   label(panel, companion.c_str(), 9, 22, 286, 20, &lv_font_montserrat_16, kAccent);
-  label(panel, cardputer.c_str(), 9, 42, 286, 20, &lv_font_montserrat_16, kText);
-  label(panel, gui.c_str(), 9, 62, 286, 20, &lv_font_montserrat_16, kText);
-  label(panel, license.c_str(), 9, 82, 286, 20, &lv_font_montserrat_16, kText);
+  label(panel, gui.c_str(), 9, 42, 286, 20, &lv_font_montserrat_16, kText);
+  label(panel, license.c_str(), 9, 62, 286, 20, &lv_font_montserrat_16, kText);
 }
 
 void CompanionUi::renderKeyboardSettings() {
@@ -6407,19 +6404,19 @@ void CompanionUi::renderSharePositionDestinations() {
 }
 
 void CompanionUi::renderSharePositionConfirm() {
-  label(content_, tr("share.confirm_heading").c_str(), 7, 3, 296, 19,
-        &lv_font_montserrat_14, kAccent);
   const std::string destination = sharePositionDestinationLabel(share_destination_);
-  auto* name = label(content_, destination.c_str(), 7, 25, 296, 22,
-                     &lv_font_montserrat_16, kText);
-  lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
+  const std::string heading = uiFormat(language_, "share.confirm_heading",
+                                       {{"destination", destination}});
+  auto* destination_label = label(content_, heading.c_str(), 7, 3, 296, 22,
+                                  &lv_font_montserrat_16, kAccent);
+  lv_label_set_long_mode(destination_label, LV_LABEL_LONG_DOT);
   const std::string kind = tr(share_destination_.channel ? "share.channel" : "share.contact");
-  label(content_, kind.c_str(), 7, 49, 296, 17, &lv_font_montserrat_12, kMuted);
+  label(content_, kind.c_str(), 7, 27, 296, 17, &lv_font_montserrat_12, kMuted);
   const std::string options[] = {tr("share.send"), tr("share.cancel")};
   for (size_t row = 0; row < std::size(options); ++row) {
     auto* item = lv_obj_create(content_);
     lv_obj_remove_style_all(item);
-    lv_obj_set_pos(item, 1, 71 + static_cast<int>(row) * 22);
+    lv_obj_set_pos(item, 1, 49 + static_cast<int>(row) * 22);
     lv_obj_set_size(item, 308, 20);
     const bool selected = share_confirm_selection_ == row;
     stylePanel(item, selected ? kFocus : kRow);

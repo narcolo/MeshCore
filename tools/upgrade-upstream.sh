@@ -110,11 +110,21 @@ fi
   exit 1
 }
 
-RELEASE_TAG="${MESHCORE_RELEASE_TAG:-v${VERSION}-cardputer-zero.${MESHCORE_RELEASE_REVISION:-1}}"
-[[ "$RELEASE_TAG" =~ ^v${VERSION//./\.}-cardputer-zero\.[0-9]+$ ]] || {
-  echo "Release tag must be v${VERSION}-cardputer-zero.N; got $RELEASE_TAG" >&2
-  exit 1
-}
+TRACKED_UPSTREAM="$(cat "$WORKTREE/packaging/cardputer-zero-deb/upstream-version")"
+if [[ "$TRACKED_UPSTREAM" != "$VERSION" ]]; then
+  printf '%s\n' "$VERSION" > "$WORKTREE/packaging/cardputer-zero-deb/upstream-version"
+  printf '0\n' > "$WORKTREE/packaging/cardputer-zero-deb/package-revision"
+fi
+source "$WORKTREE/packaging/cardputer-zero-deb/versioning.sh"
+meshcore_load_versions "$WORKTREE"
+meshcore_set_app_builder_version "$WORKTREE"
+git -C "$WORKTREE" add packaging/cardputer-zero-deb/upstream-version \
+  packaging/cardputer-zero-deb/package-revision app-builder.json
+if ! git -C "$WORKTREE" diff --cached --quiet; then
+  git -C "$WORKTREE" commit -m "build: set Companion version $VERSION"
+fi
+meshcore_check_app_builder_version "$WORKTREE"
+RELEASE_TAG="$MESHCORE_RELEASE_TAG"
 BUILD_ROOT="${MESHCORE_BUILD_ROOT:-${TMPDIR:-/tmp}/meshcore-upstream-builds/$VERSION}"
 OUTPUT_DIR="${MESHCORE_OUTPUT_DIR:-$(dirname "$WORKTREE")/release-assets-$VERSION}"
 TEST_BUILD="$BUILD_ROOT/native"
@@ -130,7 +140,7 @@ cmake -S "$WORKTREE" -B "$TEST_BUILD" \
   -DMESHCORE_LINUX_LVGL=ON
 cmake --build "$TEST_BUILD" -j"$JOBS"
 ctest --test-dir "$TEST_BUILD" --output-on-failure
-MESHCORE_RELEASE_TAG="$RELEASE_TAG" bash "$WORKTREE/tests/test_cardputer_zero_release_profiles.sh"
+bash "$WORKTREE/tests/test_cardputer_zero_release_profiles.sh"
 bash "$WORKTREE/tests/test_companion_lifecycle.sh"
 
 [[ -n "${ZIG_EXECUTABLE:-}" && -x "$ZIG_EXECUTABLE" ]] || {
@@ -163,7 +173,6 @@ cmake --build "$ARM64_BUILD" -j"$JOBS" \
 source_commit="$(git -C "$WORKTREE" rev-parse HEAD)"
 MESHCORE_SOURCE_COMMIT="$source_commit" MESHCORE_SOURCE_STATE=clean-committed-source \
   "$WORKTREE/packaging/cardputer-zero/package-release.sh" \
-  "$RELEASE_TAG" \
   "$ARM64_BUILD/meshcore-native-linux-companion-real-radio" \
   "$ARM64_BUILD/meshcore-linux-lvgl-app" "$OUTPUT_DIR"
 archive="$OUTPUT_DIR/meshcore-${RELEASE_TAG}-full-linux-aarch64.tar.gz"
@@ -173,9 +182,7 @@ if [[ -n "${MESHCORE_PREVIOUS_RELEASE_ARCHIVE:-}" ]]; then
   package_test_args+=("$MESHCORE_PREVIOUS_RELEASE_ARCHIVE")
 fi
 bash "$WORKTREE/tests/test_cardputer_zero_deb_package.sh" "${package_test_args[@]}"
-deb_version="${RELEASE_TAG#v}"
-deb_version="${deb_version//-/.}"
-deb="$OUTPUT_DIR/meshcore-companion_${deb_version}_arm64.deb"
+deb="$OUTPUT_DIR/meshcore-companion_${MESHCORE_DEBIAN_VERSION}_arm64.deb"
 sha256sum "$deb" > "$deb.sha256"
 
 echo "Upgrade validation complete."

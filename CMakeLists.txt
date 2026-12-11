@@ -30,15 +30,18 @@ option(MESHCORE_LINUX_LVGL
   "Build the optional 320x170 LVGL Cardputer keyboard app (uses vendored LVGL 9.2.2)." OFF)
 set(MESHCORE_APP_LAUNCH_ROOT "/usr/share/APPLaunch" CACHE PATH
   "Cardputer Zero AppLaunch data root for the MeshCore desktop entry and icon.")
-file(STRINGS "${CMAKE_SOURCE_DIR}/packaging/cardputer-zero-deb/release-version"
-  MESHCORE_DEFAULT_APP_VERSION LIMIT_COUNT 1)
-if(NOT MESHCORE_DEFAULT_APP_VERSION)
-  set(MESHCORE_DEFAULT_APP_VERSION "development")
-endif()
-set(MESHCORE_APP_VERSION "${MESHCORE_DEFAULT_APP_VERSION}" CACHE STRING
-  "Version embedded in the LVGL GUI; defaults to the package release version.")
+file(STRINGS "${CMAKE_SOURCE_DIR}/packaging/cardputer-zero-deb/upstream-version"
+  MESHCORE_DEFAULT_UPSTREAM_VERSION LIMIT_COUNT 1)
 file(STRINGS "${CMAKE_SOURCE_DIR}/platform/linux/app/gui-version"
   MESHCORE_DEFAULT_GUI_VERSION LIMIT_COUNT 1)
+if(NOT MESHCORE_DEFAULT_UPSTREAM_VERSION OR NOT MESHCORE_DEFAULT_GUI_VERSION)
+  set(MESHCORE_DEFAULT_APP_VERSION "development")
+else()
+  set(MESHCORE_DEFAULT_APP_VERSION
+    "v${MESHCORE_DEFAULT_UPSTREAM_VERSION}-gui${MESHCORE_DEFAULT_GUI_VERSION}")
+endif()
+set(MESHCORE_APP_VERSION "${MESHCORE_DEFAULT_APP_VERSION}" CACHE STRING
+  "Version embedded in the LVGL GUI; derived from Companion and GUI versions.")
 if(NOT MESHCORE_DEFAULT_GUI_VERSION)
   set(MESHCORE_DEFAULT_GUI_VERSION "development")
 endif()
@@ -370,6 +373,8 @@ if(MESHCORE_LINUX_TCP_TESTS)
   enable_testing()
   add_test(NAME cardputer-zero-release-profiles
     COMMAND bash ${MC}/tests/test_cardputer_zero_release_profiles.sh)
+  add_test(NAME cardputer-zero-versioning
+    COMMAND bash ${MC}/tests/test_cardputer_zero_versioning.sh)
   add_executable(linux-tcp-transport-test
     ${MC}/tests/linux_tcp_serial_interface_test.cpp
     ${MC}/platform/linux/transport/LinuxTcpSerialInterface.cpp)

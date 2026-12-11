@@ -1,7 +1,7 @@
 # First-time setup on CardputerZero
 
-This guide describes the `.7` review candidate. It is not a claim that the
-`.7` App Store package has been built or published. The English and Polish
+This guide describes the `v1.19.0-gui0.2.1` review candidate. It is not a claim
+that the candidate App Store package has been built or published. The English and Polish
 labels below are the labels used by the current GUI.
 
 ## Before starting

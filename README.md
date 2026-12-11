@@ -4,6 +4,10 @@ MeshCore for M5 CardputerZero runs on Debian Linux/ARM64 with the M5Stack CAP
 LoRa-1262. It brings the MeshCore Companion radio service and a keyboard-first
 LVGL app to the M5 CardputerZero's 320×170 display.
 
+This checkout prepares the `1.19.0-gui0.2.1` App Store candidate. Its package and listing
+are not published yet; the links below are the release destinations to use
+after approval and publication.
+
 This is a native Linux adaptation of the official Companion, not a separate
 mesh implementation. The Companion owns one `MyMesh` instance, identity,
 contacts, channels and SX1262 radio. The LVGL app connects to that running
@@ -20,19 +24,19 @@ callsign, private key, IP address or real conversation.
 |---|---|---|
 | ![Channels screen](docs/screenshots/release/channels-320x170.png) | ![Conversation screen](docs/screenshots/release/conversation-320x170.png) | ![Setup screen](docs/screenshots/release/setup-320x170.png) |
 
-Updated .7 review captures include the reorganized Setup menu and manual radio
-editor in English and Polish: [`docs/screenshots/store-v0.7/`](docs/screenshots/store-v0.7/).
+The existing review captures include the reorganized Setup menu and manual radio
+editor in English and Polish: [`docs/screenshots/store-v0.7/`](docs/screenshots/store-v0.7/). They remain applicable to the new version candidate.
 
 ## Release
 
-The **`v1.19.0-cardputer-zero.7`** release is based on official MeshCore
+The **`v1.19.0-gui0.2.1`** AppStore candidate is based on official MeshCore
 Companion **v1.19.0**, upstream tag
 [`companion-v1.19.0`](https://github.com/meshcore-dev/MeshCore/tree/companion-v1.19.0),
 commit [`a2921870ce519bc05db29e1a8aa6d717ba19624c`](https://github.com/meshcore-dev/MeshCore/commit/a2921870ce519bc05db29e1a8aa6d717ba19624c).
 The public release line consists of this upstream base plus Cardputer Zero
 integration commits; it does not carry the private development history. The
-Full package is available through the Cardputer Zero App Store and as an ARM64
-`.deb` attached to the GitHub release.
+Full package is prepared for the Cardputer Zero App Store and the GitHub
+release; neither publication is complete yet.
 
 ### Included features
 
@@ -56,7 +60,15 @@ Channel send acceptance means that the local Companion accepted the command;
 it does not prove radio delivery. A direct message is marked Delivered only
 when its matching protocol acknowledgement is received.
 
-### New in .7
+### What's new in GUI 0.2.1
+
+- Share my position now labels the built-in Public channel correctly, preserves `#` for hashtag channels, and shows the destination in one concise line.
+- Fixed an issue that prevented some repeaters from displaying their full Neighbours lists.
+- Fixed outdated repeater Status values when login is required; the GUI now asks for login and ignores late replies for a different repeater.
+- Introduced independent GUI and Companion version numbering; About shows Companion `1.19.0` and GUI `0.2.1` separately.
+
+See [`docs/RELEASE_NOTES_v1.19.0-gui0.2.1.md`](docs/RELEASE_NOTES_v1.19.0-gui0.2.1.md) for the review-candidate release notes.
+
 
 - **Setup → Radio setup** opens **Wizard**, **Manual setup**, or **Network
   (path, scope)**. The wizard reviews all proposed values before Apply. Manual
@@ -71,7 +83,7 @@ when its matching protocol acknowledgement is received.
   saved Advert location policy.
 - Setup groups service controls under **Companion**. The first row toggles
   **Start now** / **Stop now**; the second controls **Start on boot**.
-- About reports Companion `1.19.0`, CardputerZero release `.7`, and GUI `0.2.0`
+- About reports Companion `1.19.0` and GUI `0.2.1`
   separately. GUI versioning rules are documented in
   [`docs/GUI_VERSIONING.md`](docs/GUI_VERSIONING.md); the feature list is in
   [`docs/CHANGELOG_GUI.md`](docs/CHANGELOG_GUI.md).
@@ -106,15 +118,15 @@ the GUI.
 
 ### Manual .deb installation
 
-Download the Full ARM64 package from the
-[`v1.19.0-cardputer-zero.7` GitHub release](https://github.com/narcolo/meshcore-cardputer-zero/releases/tag/v1.19.0-cardputer-zero.7):
+After the release is published, download the Full ARM64 package from the
+[`v1.19.0-gui0.2.1` GitHub release](https://github.com/narcolo/meshcore-cardputer-zero/releases/tag/v1.19.0-gui0.2.1):
 
-`meshcore-companion_1.19.0.cardputer.zero.7_arm64.deb`
+`meshcore-companion_1.19.0.gui0.2.1_arm64.deb`
 
 Save it in `~/Downloads` and install it on the Cardputer Zero:
 
 ```sh
-sudo apt install "$HOME/Downloads/meshcore-companion_1.19.0.cardputer.zero.7_arm64.deb"
+sudo apt install "$HOME/Downloads/meshcore-companion_1.19.0.gui0.2.1_arm64.deb"
 ```
 
 After installation, open **MeshCore** from **AppLaunch**. The release includes
@@ -195,7 +207,7 @@ not forward port 5000 to the Internet.
 ## Upgrading
 
 Download the newer Full ARM64 `.deb` and run the matching `sudo apt install`
-command above. For `.7`, this updates both Companion and the GUI. Before
+command above. This updates both Companion and the GUI. Before
 upgrading it makes a checksum-verified backup and preserves the existing node
 identity, radio settings, channels, contacts, and saved GUI channel and
 direct-message history. The installer preserves whether Companion was running
@@ -226,12 +238,12 @@ C/C++ toolchain, `pkg-config`, `readelf` (from `binutils`), `tar`, `gzip`, and
 (AArch64, glibc 2.41). These are host build prerequisites; the sysroot and Zig
 binary are supplied by the builder and are not bundled in this repository.
 
-Clone the project repository and check out the `.7` release tag:
+Clone the project repository and check out the combined upstream/GUI release tag:
 
 ```sh
 git clone https://github.com/narcolo/meshcore-cardputer-zero.git meshcore-cardputer-zero
 cd meshcore-cardputer-zero
-git checkout v1.19.0-cardputer-zero.7
+git checkout v1.19.0-gui0.2.1
 ```
 
 Run the host SimRadio and LVGL tests:
@@ -263,8 +275,7 @@ cmake -S . -B build-release-arm64 \
   -DMESHCORE_LINUX_BLE=ON \
   -DMESHCORE_LINUX_TCP=ON \
   -DMESHCORE_LINUX_MESSAGE_CHIME=ON \
-  -DMESHCORE_LINUX_LVGL=ON \
-  -DMESHCORE_APP_VERSION=v1.19.0-cardputer-zero.7
+  -DMESHCORE_LINUX_LVGL=ON
 cmake --build build-release-arm64 -j4 \
   --target meshcore-native-linux-companion-real-radio meshcore-linux-lvgl-app
 ```
@@ -275,11 +286,10 @@ Full archive and build the Debian package with:
 ```sh
 mkdir -p release-assets
 packaging/cardputer-zero/package-release.sh \
-  v1.19.0-cardputer-zero.7 \
   build-release-arm64/meshcore-native-linux-companion-real-radio \
   build-release-arm64/meshcore-linux-lvgl-app release-assets
 packaging/cardputer-zero-deb/build-full-deb.sh \
-  release-assets/meshcore-v1.19.0-cardputer-zero.7-full-linux-aarch64.tar.gz \
+  release-assets/meshcore-v1.19.0-gui0.2.1-full-linux-aarch64.tar.gz \
   release-assets
 ```
 
@@ -288,15 +298,15 @@ builder checks that both executables are AArch64. Generate the release
 checksum with:
 
 ```sh
-sha256sum release-assets/meshcore-companion_1.19.0.cardputer.zero.7_arm64.deb \
-  > release-assets/meshcore-companion_1.19.0.cardputer.zero.7_arm64.deb.sha256
+sha256sum release-assets/meshcore-companion_1.19.0.gui0.2.1_arm64.deb \
+  > release-assets/meshcore-companion_1.19.0.gui0.2.1_arm64.deb.sha256
 ```
 
 Run the disposable Full-package fresh-install and upgrade checks with:
 
 ```sh
 bash tests/test_cardputer_zero_deb_package.sh \
-  release-assets/meshcore-v1.19.0-cardputer-zero.7-full-linux-aarch64.tar.gz
+  release-assets/meshcore-v1.19.0-gui0.2.1-full-linux-aarch64.tar.gz
 ```
 
 The archive and Debian package are generated from the checked-out source and
@@ -304,10 +314,11 @@ the two ARM64 binaries. For a published release, attach the `.deb` and its
 `.sha256` file to the matching GitHub Release. Release assets are not
 committed to Git.
 
-The CardputerZero GUI version is maintained separately in
-`platform/linux/app/gui-version` and embedded in About by CMake. For this
-release it is `0.2.0`; Debian and upstream versions remain independent. See
-[`docs/GUI_VERSIONING.md`](docs/GUI_VERSIONING.md).
+The upstream Companion version, independent GUI version, and optional Debian
+package revision are tracked separately in `packaging/cardputer-zero-deb/`
+and `platform/linux/app/gui-version`. CMake and the packaging scripts derive
+the tag and package version from those inputs. About shows Companion `1.19.0`
+and GUI `0.2.1`. See [`docs/GUI_VERSIONING.md`](docs/GUI_VERSIONING.md).
 
 ## Updating to a newer upstream release
 
@@ -335,7 +346,7 @@ git merge --continue
 Review Companion protocol, transport, radio, persistence and dependency changes
 in the resulting merge. Verify the Full package on M5 CardputerZero before merging
 the upgrade branch back into `cardputer-zero`. Use
-`v<upstream-version>-cardputer-zero.<revision>` for the validated release tag.
+`v<upstream-version>-gui<gui-version>` for the validated release tag.
 See [the upgrade workflow](docs/UPSTREAM_UPGRADE_WORKFLOW.md) for all script
 inputs, outputs and resume details. Do not tag or publish before the hardware
 acceptance checks pass.

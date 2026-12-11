@@ -2,9 +2,11 @@
 set -euo pipefail
 
 ROOT="$(cd -- "$(dirname -- "$0")/.." && pwd)"
-RELEASE_TAG="${MESHCORE_RELEASE_TAG:-$(cat "$ROOT/packaging/cardputer-zero-deb/release-version")}"
-RELEASE_VERSION="${RELEASE_TAG#v}"
-GUI_VERSION="$(cat "$ROOT/platform/linux/app/gui-version")"
+source "$ROOT/packaging/cardputer-zero-deb/versioning.sh"
+meshcore_load_versions "$ROOT"
+RELEASE_TAG="$MESHCORE_RELEASE_TAG"
+RELEASE_VERSION="$MESHCORE_INSTALL_VERSION"
+GUI_VERSION="$MESHCORE_GUI_VERSION"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/meshcore-release-profile-test.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 grep -Fq 'tcp_interface.begin(tcp_bind ? tcp_bind : "127.0.0.1"' \
@@ -19,7 +21,7 @@ printf '#!/bin/sh\n# embedded release version: %s\n# embedded GUI version: %s\ne
 chmod 0755 "$BIN_COMPANION" "$BIN_GUI"
 
 MESHCORE_SKIP_ARCH_CHECK=1 "$ROOT/packaging/cardputer-zero/package-release.sh" \
-  "$RELEASE_TAG" "$BIN_COMPANION" "$BIN_GUI" "$TMP/assets" \
+  "$BIN_COMPANION" "$BIN_GUI" "$TMP/assets" \
   >/dev/null
 COMPANION_ONLY="$TMP/companion-only"
 FULL="$TMP/full"
@@ -29,6 +31,10 @@ tar -xzf "$TMP/assets/meshcore-${RELEASE_TAG}-full-linux-aarch64.tar.gz" -C "$FU
 [[ ! -e "$COMPANION_ONLY/bin/meshcore-linux-lvgl-app" ]]
 [[ -x "$FULL/bin/meshcore-linux-lvgl-app" ]]
 [[ "$(sed -n 's/^GUI version: //p' "$FULL/RELEASE-MANIFEST.txt")" == "$GUI_VERSION" ]]
+[[ "$(sed -n 's/^Upstream Companion: //p' "$FULL/RELEASE-MANIFEST.txt")" == "$MESHCORE_UPSTREAM_VERSION" ]]
+[[ "$(sed -n 's/^Debian version: //p' "$FULL/RELEASE-MANIFEST.txt")" == "$MESHCORE_DEBIAN_VERSION" ]]
+[[ "$(sed -n 's/^Package revision: //p' "$FULL/RELEASE-MANIFEST.txt")" == "$MESHCORE_PACKAGE_REVISION" ]]
+[[ "$(sed -n 's/^Release title: //p' "$FULL/RELEASE-MANIFEST.txt")" == "$MESHCORE_RELEASE_TITLE" ]]
 companion_only_sha="$(sha256sum "$COMPANION_ONLY/bin/companion" | cut -d' ' -f1)"
 full_sha="$(sha256sum "$FULL/bin/companion" | cut -d' ' -f1)"
 [[ "$companion_only_sha" == "$full_sha" ]]

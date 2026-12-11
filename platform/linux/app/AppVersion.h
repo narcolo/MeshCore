@@ -12,11 +12,9 @@ std::string appGuiVersion();
 
 struct AppReleaseInfo {
   std::string companion_version;
-  std::string cardputer_release;
 };
 
-// Split the package's canonical vX.Y.Z-cardputer-zero.N version into its
-// upstream Companion version and Cardputer Zero release number.
+// Extract the upstream Companion version from v<upstream>-gui<gui>.
 AppReleaseInfo appReleaseInfo(std::string_view release_version);
 
 // Prefer release metadata when present, and fall back to the version embedded

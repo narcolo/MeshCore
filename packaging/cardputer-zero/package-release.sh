@@ -2,22 +2,18 @@
 set -euo pipefail
 
 usage() {
-  echo "Usage: $0 v<upstream>-cardputer-zero.N ARM64_COMPANION ARM64_GUI OUTPUT_DIR" >&2
+  echo "Usage: $0 ARM64_COMPANION ARM64_GUI OUTPUT_DIR" >&2
   exit 2
 }
-[[ $# == 4 ]] || usage
-VERSION="$1"
+[[ $# == 3 ]] || usage
 ROOT="$(cd -- "$(dirname -- "$0")/../.." && pwd)"
-PINNED_VERSION="$(cat "$ROOT/packaging/cardputer-zero-deb/release-version")"
-GUI_VERSION="$(cat "$ROOT/platform/linux/app/gui-version")"
-COMPANION="$(realpath "$2")"
-GUI="$(realpath "$3")"
-OUTPUT="$(realpath -m "$4")"
-[[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-cardputer-zero\.[0-9]+$ ]] || usage
-[[ "$VERSION" == "$PINNED_VERSION" ]] || {
-  echo "Requested release $VERSION differs from tracked release-version $PINNED_VERSION" >&2
-  exit 1
-}
+source "$ROOT/packaging/cardputer-zero-deb/versioning.sh"
+meshcore_load_versions "$ROOT"
+meshcore_check_app_builder_version "$ROOT"
+VERSION="$MESHCORE_RELEASE_TAG"
+COMPANION="$(realpath "$1")"
+GUI="$(realpath "$2")"
+OUTPUT="$(realpath -m "$3")"
 [[ -x "$COMPANION" && -f "$COMPANION" ]] || { echo "Companion binary missing or not executable" >&2; exit 1; }
 [[ -x "$GUI" && -f "$GUI" ]] || { echo "GUI binary missing or not executable" >&2; exit 1; }
 if [[ "${MESHCORE_SKIP_ARCH_CHECK:-0}" != 1 ]]; then
@@ -29,8 +25,8 @@ if ! grep -aFq -- "$VERSION" "$GUI"; then
   echo "GUI does not embed release version $VERSION; rebuild with -DMESHCORE_APP_VERSION=$VERSION" >&2
   exit 1
 fi
-if ! grep -aFq -- "$GUI_VERSION" "$GUI"; then
-  echo "GUI does not embed independent GUI version $GUI_VERSION; rebuild with -DMESHCORE_GUI_VERSION=$GUI_VERSION" >&2
+if ! grep -aFq -- "$MESHCORE_GUI_VERSION" "$GUI"; then
+  echo "GUI does not embed independent GUI version $MESHCORE_GUI_VERSION; rebuild with -DMESHCORE_GUI_VERSION=$MESHCORE_GUI_VERSION" >&2
   exit 1
 fi
 
@@ -89,8 +85,9 @@ make_asset() {
        "$stage_dir/platform/linux/app/"
   fi
   {
-    printf 'Release: %s\nApp version: %s\nGUI version: %s\nProfile: %s\nArchitecture: aarch64\n' \
-      "$VERSION" "$VERSION" "$GUI_VERSION" "$profile"
+    printf 'Release: %s\nRelease title: %s\nApp version: %s\nGUI version: %s\nUpstream Companion: %s\nDebian version: %s\nPackage revision: %s\nProfile: %s\nArchitecture: aarch64\n' \
+      "$VERSION" "$MESHCORE_RELEASE_TITLE" "$VERSION" "$MESHCORE_GUI_VERSION" "$MESHCORE_UPSTREAM_VERSION" \
+      "$MESHCORE_DEBIAN_VERSION" "$MESHCORE_PACKAGE_REVISION" "$profile"
     printf 'Source commit: %s\nSource state: %s\n' "$SOURCE_COMMIT" "$SOURCE_STATE"
     printf 'Companion SHA-256: %s\n' "$companion_sha"
     printf 'Service unit SHA-256: %s\n' "$service_sha"

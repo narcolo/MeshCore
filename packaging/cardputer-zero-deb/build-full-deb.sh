@@ -13,11 +13,10 @@ command -v dpkg-deb >/dev/null || { echo "dpkg-deb is required" >&2; exit 1; }
 command -v readelf >/dev/null || { echo "readelf is required" >&2; exit 1; }
 
 ROOT_DIR="$(cd -- "$(dirname -- "$0")/../.." && pwd)"
-RELEASE_VERSION="$(cat "$ROOT_DIR/packaging/cardputer-zero-deb/release-version")"
-[[ "$RELEASE_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-cardputer-zero\.[0-9]+$ ]] || {
-  echo "invalid tracked release version: $RELEASE_VERSION" >&2
-  exit 1
-}
+source "$ROOT_DIR/packaging/cardputer-zero-deb/versioning.sh"
+meshcore_load_versions "$ROOT_DIR"
+meshcore_check_app_builder_version "$ROOT_DIR"
+RELEASE_VERSION="$MESHCORE_RELEASE_TAG"
 MANIFEST_VERSION="$(sed -n 's/^Release: //p' < <(tar -xOzf "$ARCHIVE" ./RELEASE-MANIFEST.txt))"
 [[ "$MANIFEST_VERSION" == "$RELEASE_VERSION" ]] || {
   echo "archive release $MANIFEST_VERSION differs from tracked release $RELEASE_VERSION" >&2
@@ -28,14 +27,17 @@ APP_VERSION="$(sed -n 's/^App version: //p' < <(tar -xOzf "$ARCHIVE" ./RELEASE-M
   echo "GUI version $APP_VERSION differs from package release $RELEASE_VERSION" >&2
   exit 1
 }
-GUI_VERSION="$(cat "$ROOT_DIR/platform/linux/app/gui-version")"
 MANIFEST_GUI_VERSION="$(sed -n 's/^GUI version: //p' < <(tar -xOzf "$ARCHIVE" ./RELEASE-MANIFEST.txt))"
-[[ "$MANIFEST_GUI_VERSION" == "$GUI_VERSION" ]] || {
-  echo "GUI version $MANIFEST_GUI_VERSION differs from tracked GUI version $GUI_VERSION" >&2
+[[ "$MANIFEST_GUI_VERSION" == "$MESHCORE_GUI_VERSION" ]] || {
+  echo "GUI version $MANIFEST_GUI_VERSION differs from tracked GUI version $MESHCORE_GUI_VERSION" >&2
   exit 1
 }
-PACKAGE_VERSION="${RELEASE_VERSION#v}"
-PACKAGE_VERSION="${PACKAGE_VERSION//-/.}"
+MANIFEST_PACKAGE_VERSION="$(sed -n 's/^Debian version: //p' < <(tar -xOzf "$ARCHIVE" ./RELEASE-MANIFEST.txt))"
+[[ "$MANIFEST_PACKAGE_VERSION" == "$MESHCORE_DEBIAN_VERSION" ]] || {
+  echo "archive Debian version $MANIFEST_PACKAGE_VERSION differs from derived Debian version $MESHCORE_DEBIAN_VERSION" >&2
+  exit 1
+}
+PACKAGE_VERSION="$MESHCORE_DEBIAN_VERSION"
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/meshcore-full-deb.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
@@ -48,7 +50,7 @@ GUI="$SRC/bin/meshcore-linux-lvgl-app"
 readelf -h "$COMPANION" | grep -Eq 'Machine:[[:space:]]+AArch64' || { echo "Companion is not AArch64" >&2; exit 1; }
 readelf -h "$GUI" | grep -Eq 'Machine:[[:space:]]+AArch64' || { echo "GUI is not AArch64" >&2; exit 1; }
 grep -aFq -- "$RELEASE_VERSION" "$GUI" || { echo "GUI About screen version is missing from binary" >&2; exit 1; }
-grep -aFq -- "$GUI_VERSION" "$GUI" || { echo "GUI version is missing from binary" >&2; exit 1; }
+grep -aFq -- "$MESHCORE_GUI_VERSION" "$GUI" || { echo "GUI version is missing from binary" >&2; exit 1; }
 
 PKG="$WORK/pkg"
 mkdir -p "$PKG/DEBIAN" "$PKG/usr/lib/meshcore-companion/packaging/cardputer-zero" \
@@ -82,7 +84,7 @@ install -m 0644 "$SRC/RELEASE-MANIFEST.txt" \
   "$PKG/usr/share/doc/meshcore-companion/RELEASE-MANIFEST.txt"
 
 install -m 0755 "$ROOT_DIR/packaging/cardputer-zero-deb/postinst" "$PKG/DEBIAN/postinst"
-sed -i "s/@MESHCORE_RELEASE_VERSION@/${RELEASE_VERSION#v}/g" "$PKG/DEBIAN/postinst"
+sed -i "s/@MESHCORE_RELEASE_VERSION@/$MESHCORE_INSTALL_VERSION/g" "$PKG/DEBIAN/postinst"
 install -m 0755 "$ROOT_DIR/packaging/cardputer-zero-deb/prerm" "$PKG/DEBIAN/prerm"
 install -m 0644 "$ROOT_DIR/packaging/cardputer-zero-deb/control" "$PKG/DEBIAN/control"
 sed -i "s/^Version: .*/Version: $PACKAGE_VERSION/" "$PKG/DEBIAN/control"

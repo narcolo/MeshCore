@@ -49,6 +49,8 @@ export MESHCORE_PGREP="$TMP/pgrep"
 [[ "$(sed -n '1p' "$TMP/state")" == active ]]
 [[ "$(sed -n '2p' "$TMP/state")" == enabled ]]
 [[ -x "$MESHCORE_RELEASES_DIR/pre-service/companion" ]]
+v1_release="$(readlink -f "$MESHCORE_RELEASES_DIR/current")"
+[[ "$(basename "$v1_release")" == "v1-$(sha256sum "$TMP/binary-v1" | cut -d' ' -f1)" ]]
 backup="$(find "$HOME_TEST/.local/backups/meshcore-companion" -name sim_data.tar -print -quit)"
 [[ -n "$backup" ]]
 (cd "$(dirname "$backup")" && sha256sum -c "$(basename "$backup").sha256") >/dev/null
@@ -58,14 +60,17 @@ backup="$(find "$HOME_TEST/.local/backups/meshcore-companion" -name sim_data.tar
 "$ROOT/packaging/cardputer-zero/companion-lifecycle.sh" upgrade "$TMP/binary-v2" v2
 [[ "$(sed -n '1p' "$TMP/state")" == inactive ]]
 [[ "$(sed -n '2p' "$TMP/state")" == enabled ]]
-[[ "$(readlink "$MESHCORE_RELEASES_DIR/current")" == "$MESHCORE_RELEASES_DIR/v2" ]]
+v2_release="$(readlink -f "$MESHCORE_RELEASES_DIR/current")"
+[[ "$(basename "$v2_release")" == "v2-$(sha256sum "$TMP/binary-v2" | cut -d' ' -f1)" ]]
 
 # An active service is restarted after upgrade; rollback preserves that state.
 "$TMP/systemctl" --user start meshcore-companion.service
 "$ROOT/packaging/cardputer-zero/companion-lifecycle.sh" upgrade "$TMP/binary-v3" v3
 [[ "$(sed -n '1p' "$TMP/state")" == active ]]
+v3_release="$(readlink -f "$MESHCORE_RELEASES_DIR/current")"
+[[ "$(basename "$v3_release")" == "v3-$(sha256sum "$TMP/binary-v3" | cut -d' ' -f1)" ]]
 "$ROOT/packaging/cardputer-zero/companion-lifecycle.sh" rollback v1
-[[ "$(readlink "$MESHCORE_RELEASES_DIR/current")" == "$MESHCORE_RELEASES_DIR/v1" ]]
+[[ "$(readlink -f "$MESHCORE_RELEASES_DIR/current")" == "$v1_release" ]]
 [[ "$(sed -n '1p' "$TMP/state")" == active ]]
 
 # Rollback while stopped must not start the unit.
@@ -73,4 +78,5 @@ backup="$(find "$HOME_TEST/.local/backups/meshcore-companion" -name sim_data.tar
 "$ROOT/packaging/cardputer-zero/companion-lifecycle.sh" rollback v2
 [[ "$(sed -n '1p' "$TMP/state")" == inactive ]]
 [[ "$(sed -n '2p' "$TMP/state")" == enabled ]]
+[[ "$(readlink -f "$MESHCORE_RELEASES_DIR/current")" == "$v2_release" ]]
 echo "Disposable Companion lifecycle install/upgrade/rollback checks passed."

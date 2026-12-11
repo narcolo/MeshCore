@@ -30,16 +30,21 @@ std::string appBuildVersion() { return MESHCORE_APP_VERSION; }
 std::string appGuiVersion() { return kGuiVersion; }
 
 AppReleaseInfo appReleaseInfo(std::string_view release_version) {
-  constexpr std::string_view prefix = "v";
-  constexpr std::string_view suffix = "-cardputer-zero.";
-  const size_t marker = release_version.find(suffix);
-  if (release_version.size() > prefix.size() && release_version.front() == 'v' &&
-      marker != std::string_view::npos && marker > prefix.size() &&
-      marker + suffix.size() < release_version.size()) {
-    return {std::string(release_version.substr(prefix.size(), marker - prefix.size())),
-            "." + std::string(release_version.substr(marker + suffix.size()))};
+  constexpr std::string_view gui_marker = "-gui";
+  const size_t marker = release_version.find(gui_marker);
+  if (release_version.size() > 1 && release_version.front() == 'v' &&
+      marker != std::string_view::npos && marker > 1 &&
+      marker + gui_marker.size() < release_version.size()) {
+    return {std::string(release_version.substr(1, marker - 1))};
   }
-  return {std::string(release_version), "unknown"};
+  // Keep the new About screen useful when the manifest belongs to an older
+  // installed package during a staged update.
+  constexpr std::string_view old_marker = "-cardputer-zero.";
+  const size_t old = release_version.find(old_marker);
+  if (release_version.size() > 1 && release_version.front() == 'v' &&
+      old != std::string_view::npos && old > 1 && old + old_marker.size() < release_version.size())
+    return {std::string(release_version.substr(1, old - 1))};
+  return {std::string(release_version)};
 }
 
 std::string appVersionFromReleaseManifest(const std::string& path) {

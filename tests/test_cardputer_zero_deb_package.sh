@@ -4,9 +4,11 @@ set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 ARCHIVE="${1:-${MESHCORE_TEST_RELEASE_ARCHIVE:-}}"
 [[ -n "$ARCHIVE" ]] || { echo "Usage: $0 FULL_RELEASE_TAR_GZ" >&2; exit 2; }
-RELEASE_TAG="$(cat "$ROOT/packaging/cardputer-zero-deb/release-version")"
-RELEASE_VERSION="${RELEASE_TAG#v}"
-PACKAGE_VERSION="${RELEASE_VERSION//-/.}"
+source "$ROOT/packaging/cardputer-zero-deb/versioning.sh"
+meshcore_load_versions "$ROOT"
+RELEASE_TAG="$MESHCORE_RELEASE_TAG"
+RELEASE_VERSION="$MESHCORE_INSTALL_VERSION"
+PACKAGE_VERSION="$MESHCORE_DEBIAN_VERSION"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/meshcore-deb-test.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 
@@ -35,6 +37,7 @@ dpkg-deb --control "$DEB" "$STAGE/DEBIAN"
 manifest="$STAGE/usr/share/doc/meshcore-companion/RELEASE-MANIFEST.txt"
 [[ "$(sed -n 's/^Release: //p' "$manifest")" == "$RELEASE_TAG" ]]
 [[ "$(sed -n 's/^App version: //p' "$manifest")" == "$RELEASE_TAG" ]]
+[[ "$(sed -n 's/^Debian version: //p' "$manifest")" == "$PACKAGE_VERSION" ]]
 grep -aFq -- "$RELEASE_TAG" "$STAGE/usr/share/APPLaunch/bin/meshcore-companion-gui"
 grep -q '^User=%i$' "$STAGE/usr/lib/systemd/system/meshcore-companion@.service"
 grep -q '^WorkingDirectory=/home/%i/meshcore-native-linux-test/real-radio-ble-rxdiag$' "$STAGE/usr/lib/systemd/system/meshcore-companion@.service"
@@ -136,7 +139,7 @@ history_after="$(find "$HOME_TEST/.local/state/meshcore-cardputer" -type f -prin
 find "$HOME_TEST/.local/backups/meshcore-companion" -name sim_data.tar -print -quit | grep -q .
 find "$HOME_TEST/.local/backups/meshcore-companion" -name gui-message-history.tar -print -quit | grep -q .
 
-# A separate .6-to-.7 upgrade with an intentionally stopped, disabled
+# A separate .6-to-current-candidate upgrade with an intentionally stopped, disabled
 # service must preserve those choices instead of auto-starting on upgrade.
 printf 'inactive disabled\n' > "$MESHCORE_TEST_SYSTEMD_STATE"
 rm -rf "$HOME_TEST/.local/lib/meshcore-companion/releases/$RELEASE_VERSION"
@@ -215,4 +218,4 @@ unset MESHCORE_TEST_FAIL_START_ONCE
 [[ "$identity_before" == "$(find "$HOME_TEST/meshcore-native-linux-test/real-radio-ble-rxdiag/sim_data" -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)" ]]
 [[ "$history_before" == "$(find "$HOME_TEST/.local/state/meshcore-cardputer" -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)" ]]
 
-echo "Full .deb metadata, .6-to-.7 upgrade, .7-to-.7 replacement, interrupted-configure retry, same-artifact reinstall, activation rollback, active/stopped service preservation, backups, and identity/history fixtures passed."
+echo "Full .deb metadata, .6-to-current-candidate upgrade, same-version replacement, interrupted-configure retry, same-artifact reinstall, activation rollback, active/stopped service preservation, backups, and identity/history fixtures passed."
